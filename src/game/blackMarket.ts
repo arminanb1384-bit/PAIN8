@@ -86,6 +86,164 @@ export const ALL_MUTATION_TRAITS: readonly MutationTrait[] = [
   'exec',
 ];
 
+export type BlackMarketCurrency = 'cash' | 'emerald';
+
+export type InMatchBlackMarketItemId =
+  | 'bm_door_boost'
+  | 'bm_bed_boost'
+  | 'bm_turret_kit'
+  | 'bm_blood_cannon'
+  | 'bm_door_shield'
+  | 'bm_power_boost'
+  | 'bm_omega_frost'
+  | 'bm_aegis_defense';
+
+export interface InMatchBlackMarketLevelDef {
+  level: 1 | 2 | 3 | 4;
+  upgradeCost: number;
+  emeraldCap: number;
+  emeraldRate: number;
+  unlockSummary: string;
+}
+
+export interface InMatchBlackMarketItemDef {
+  id: InMatchBlackMarketItemId;
+  minLevel: 1 | 2 | 3 | 4;
+  name: string;
+  desc: string;
+  cashCost: number;
+  emeraldCost: number;
+  accent: string;
+}
+
+export interface InMatchBlackMarketState {
+  level: number; // 0 = Ruined, 1..4 = Active Market Level
+  emeraldsExchanged: number;
+}
+
+export const IN_MATCH_BM_LEVELS: readonly InMatchBlackMarketLevelDef[] = [
+  {
+    level: 1,
+    upgradeCost: 150,
+    emeraldCap: 1,
+    emeraldRate: 100,
+    unlockSummary: 'Cap 1 Emerald @ $100 · Basic room items',
+  },
+  {
+    level: 2,
+    upgradeCost: 500,
+    emeraldCap: 3,
+    emeraldRate: 150,
+    unlockSummary: 'Cap 3 Emeralds @ $150 · Blood Cannon',
+  },
+  {
+    level: 3,
+    upgradeCost: 1300,
+    emeraldCap: 6,
+    emeraldRate: 250,
+    unlockSummary: 'Cap 6 Emeralds @ $250 · Door Shield & Power Boost',
+  },
+  {
+    level: 4,
+    upgradeCost: 3000,
+    emeraldCap: 10,
+    emeraldRate: 400,
+    unlockSummary: 'Cap 10 Emeralds @ $400 · Top-tier room defenses',
+  },
+] as const;
+
+export const IN_MATCH_BM_ITEMS: readonly InMatchBlackMarketItemDef[] = [
+  {
+    id: 'bm_door_boost',
+    minLevel: 1,
+    name: 'Reinforce Door',
+    desc: '+1 Door Lv & restore full HP',
+    cashCost: 60,
+    emeraldCost: 1,
+    accent: '#38bdf8',
+  },
+  {
+    id: 'bm_bed_boost',
+    minLevel: 1,
+    name: 'Bed Boost',
+    desc: '+1 Bed Lv for faster cash',
+    cashCost: 70,
+    emeraldCost: 1,
+    accent: '#60a5fa',
+  },
+  {
+    id: 'bm_turret_kit',
+    minLevel: 1,
+    name: 'Auto-Turret Kit',
+    desc: 'Deploy or upgrade a room turret',
+    cashCost: 90,
+    emeraldCost: 1,
+    accent: '#34d399',
+  },
+  {
+    id: 'bm_blood_cannon',
+    minLevel: 2,
+    name: 'Blood Cannon',
+    desc: 'Omega Laser + Executioner 2.2x Crit',
+    cashCost: 1500,
+    emeraldCost: 4,
+    accent: '#f43f5e',
+  },
+  {
+    id: 'bm_door_shield',
+    minLevel: 3,
+    name: 'Emergency Door Shield',
+    desc: 'Full heal +600 Max Door HP & reset CD',
+    cashCost: 450,
+    emeraldCost: 2,
+    accent: '#22d3ee',
+  },
+  {
+    id: 'bm_power_boost',
+    minLevel: 3,
+    name: 'Room Power Boost',
+    desc: 'Deploy/upgrade Overclock & clear Cut',
+    cashCost: 550,
+    emeraldCost: 2,
+    accent: '#fbbf24',
+  },
+  {
+    id: 'bm_omega_frost',
+    minLevel: 4,
+    name: 'Omega Frost Spire',
+    desc: 'Max Lv.4 Absolute Zero Cryo Coil',
+    cashCost: 1800,
+    emeraldCost: 5,
+    accent: '#38bdf8',
+  },
+  {
+    id: 'bm_aegis_defense',
+    minLevel: 4,
+    name: 'Aegis Nano-Swarm',
+    desc: 'Max Lv.4 Repair Drone +1000 Door HP',
+    cashCost: 2200,
+    emeraldCost: 6,
+    accent: '#a78bfa',
+  },
+] as const;
+
+export function getInMatchBlackMarketLevelDef(level: number): InMatchBlackMarketLevelDef {
+  const idx = Math.max(0, Math.min(IN_MATCH_BM_LEVELS.length - 1, level - 1));
+  return IN_MATCH_BM_LEVELS[idx];
+}
+
+export function getInMatchBlackMarketNextLevelDef(
+  level: number,
+): InMatchBlackMarketLevelDef | null {
+  return level < IN_MATCH_BM_LEVELS.length ? IN_MATCH_BM_LEVELS[level] : null;
+}
+
+export function getInMatchBlackMarketItemById(
+  itemId: InMatchBlackMarketItemId,
+): InMatchBlackMarketItemDef | undefined {
+  return IN_MATCH_BM_ITEMS.find((entry) => entry.id === itemId);
+}
+
 export interface BlackMarketHooks {
   audio: AudioPort;
   addPlayerCashStat: (amount: number) => void;

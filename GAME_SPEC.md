@@ -50,5 +50,10 @@
 - `monsterSkills.ts`, `monsterSkillEngine.ts`, `monsterProgression.ts`: Draftable Monster skills, active skill execution, XP tiers.
 - `MonsterMatchHUD.tsx`, `MonsterMenuTheme.tsx`: Monster presentation metadata and theming utilities.
 
+### `src/components/`
+- `GameHud.tsx`: Top HUD bar, player HP bar, notification stack, wake-up button, and bottom quick-action dock.
+- `BottomContextDrawer.tsx`: Memoized contextual room/slot/bed/door/Black-Market drawer panel (`React.memo`).
+- `CombatControlsCluster.tsx`: Memoized lower-left combat cluster (`React.memo`: Auto/Manual toggle, Dodge dash, Manual Fire).
+
 ## 4. Mandatory Agent Hygiene Rule
 Before editing any feature, **read `GAME_SPEC.md` and `learnings.md`**. Whenever a non-trivial bug is diagnosed and fixed, **append a concise 2-line root-cause entry to `learnings.md`** so future chats never repeat the mistake.
