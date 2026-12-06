@@ -1,11 +1,6 @@
 import { AssetManager } from './assets';
 import { Config } from './config';
-import {
-  FOREST_ZONE_1_MAX_DEPTH,
-  FOREST_ZONE_2_MAX_DEPTH,
-  GameEngine,
-  SHRINE_LIGHT_RADIUS,
-} from './engine';
+import { GameEngine, SHRINE_LIGHT_RADIUS } from './engine';
 import { GridNav } from './nav';
 import {
   drawBloodBaitVfx, drawHorrorScreenOverlays, drawMonsterAfterimages,
@@ -13,14 +8,106 @@ import {
   drawScreenEdgeSosIndicators, drawSummoningCircleVfx, drawVirtualJoystick,
   isCircleInFrustum, isRectInFrustum, type CameraFrustum,
 } from './rendererVfx';
+import { WorldTerrainCache } from './rendererWorld';
 import { computeDuskNightFactor } from './worldGeometry';
-import type { BuildingKind, CameraState, FloorStyle, ForestShrine, JoystickState, Monster, Room, Survivor, Vec2 } from './types';
+import type { BuildingKind, CameraState, ForestShrine, JoystickState, Monster, Room, Survivor, Vec2 } from './types';
 import { accountStorageService } from '../services/accountStorage';
 
 const DASH_8_8: number[] = [8, 8];
-const DASH_6_6: number[] = [6, 6];
 const DASH_NONE: number[] = [];
 const TWO_PI = 6.2831853;
+
+interface BlackoutLightingStamps {
+  readonly visionGlowNight: HTMLCanvasElement;
+  readonly visionGlowBlackout: HTMLCanvasElement;
+  readonly visionCutout: HTMLCanvasElement;
+  readonly roomBulb: HTMLCanvasElement;
+  readonly shrineLight: HTMLCanvasElement;
+  readonly darknessBuffer: HTMLCanvasElement;
+  readonly darknessCtx: CanvasRenderingContext2D;
+  readonly darknessScale: number;
+}
+
+function bakeRadialStamp(
+  size: number,
+  stops: ReadonlyArray<readonly [number, string]>,
+): HTMLCanvasElement | null {
+  if (typeof document === 'undefined') return null;
+  const c = document.createElement('canvas');
+  c.width = size;
+  c.height = size;
+  const gctx = c.getContext('2d');
+  if (!gctx) return null;
+  const half = size * 0.5;
+  const grad = gctx.createRadialGradient(half, half, 0, half, half, half);
+  for (let i = 0; i < stops.length; i++) {
+    grad.addColorStop(stops[i][0], stops[i][1]);
+  }
+  gctx.fillStyle = grad;
+  gctx.fillRect(0, 0, size, size);
+  return c;
+}
+
+function createBlackoutLightingStamps(): BlackoutLightingStamps | null {
+  if (typeof document === 'undefined') return null;
+  const visionGlowNight = bakeRadialStamp(128, [
+    [0, 'rgba(226,232,240,0.08)'],
+    [0.62, 'rgba(148,163,184,0.025)'],
+    [1, 'rgba(148,163,184,0)'],
+  ]);
+  const visionGlowBlackout = bakeRadialStamp(128, [
+    [0, 'rgba(226,232,240,0.12)'],
+    [0.62, 'rgba(148,163,184,0.04)'],
+    [1, 'rgba(148,163,184,0)'],
+  ]);
+  // Cutout radius corresponds to 2.0 * outerRadius:
+  // r <= 0.5*outer (0.25) -> 100% cutout (0% darkness)
+  // r = 0.74*outer (0.37) -> 58% cutout (42% maxA darkness)
+  // r = 1.00*outer (0.50) -> 14% cutout (86% maxA darkness)
+  // r = 2.00*outer (1.00) -> 0% cutout (100% maxA darkness)
+  const visionCutout = bakeRadialStamp(256, [
+    [0, 'rgba(0,0,0,1)'],
+    [0.25, 'rgba(0,0,0,1)'],
+    [0.37, 'rgba(0,0,0,0.58)'],
+    [0.5, 'rgba(0,0,0,0.14)'],
+    [1, 'rgba(0,0,0,0)'],
+  ]);
+  const roomBulb = bakeRadialStamp(128, [
+    [0, 'rgba(253,224,138,0.15)'],
+    [0.65, 'rgba(245,158,11,0.07)'],
+    [1, 'rgba(245,158,11,0)'],
+  ]);
+  const shrineLight = bakeRadialStamp(128, [
+    [0, 'rgba(251,191,36,0.28)'],
+    [0.55, 'rgba(245,158,11,0.12)'],
+    [1, 'rgba(245,158,11,0)'],
+  ]);
+  const darknessScale = 0.5;
+  const darknessBuffer = document.createElement('canvas');
+  darknessBuffer.width = Math.max(1, Math.ceil(Config.VIEW_W * darknessScale));
+  darknessBuffer.height = Math.max(1, Math.ceil(Config.VIEW_H * darknessScale));
+  const darknessCtx = darknessBuffer.getContext('2d');
+  if (
+    !visionGlowNight ||
+    !visionGlowBlackout ||
+    !visionCutout ||
+    !roomBulb ||
+    !shrineLight ||
+    !darknessCtx
+  ) {
+    return null;
+  }
+  return {
+    visionGlowNight,
+    visionGlowBlackout,
+    visionCutout,
+    roomBulb,
+    shrineLight,
+    darknessBuffer,
+    darknessCtx,
+    darknessScale,
+  };
+}
 
 export { isCircleInFrustum, isRectInFrustum, type CameraFrustum } from './rendererVfx';
 
@@ -170,6 +257,9 @@ export class Renderer25D {
   private bedPeekY = 0;
   private bedPeekTargetX = 0;
   private bedPeekTargetY = 0;
+  private readonly terrainCache = new WorldTerrainCache();
+  private lightingStamps: BlackoutLightingStamps | null = null;
+  private lightingStampsInit = false;
 
   constructor(canvas: HTMLCanvasElement, engine: GameEngine, _assets: AssetManager, nav: GridNav) {
     this.canvas = canvas;
@@ -421,291 +511,12 @@ export class Renderer25D {
   }
 
   private drawFloorAndWalls(ctx: CanvasRenderingContext2D, f: CameraFrustum): void {
-    const ww = Config.WOODS_MAX_X - Config.WOODS_MIN_X;
-    const northH = Config.WOODS_MAX_Y - Config.WOODS_MIN_Y;
-    const flankH = Config.WOODS_FLANK_MAX_Y;
-    const westW = -Config.WOODS_MIN_X;
-    const eastW = Config.WOODS_MAX_X - Config.WORLD_W;
-
-    // 1. NORTH WING — Whispering Canopy (Balanced conifer lanes & deep emerald clearings)
-    if (isRectInFrustum(Config.WOODS_MIN_X, Config.WOODS_MIN_Y, ww, northH, f)) {
-      const z1Y = -FOREST_ZONE_1_MAX_DEPTH;
-      const z2Y = -FOREST_ZONE_2_MAX_DEPTH;
-      ctx.fillStyle = '#0c1510';
-      ctx.fillRect(Config.WOODS_MIN_X, Config.WOODS_MIN_Y, ww, z2Y - Config.WOODS_MIN_Y);
-      ctx.fillStyle = '#101d16';
-      ctx.fillRect(Config.WOODS_MIN_X, z2Y, ww, z1Y - z2Y);
-      ctx.fillStyle = '#15251c';
-      ctx.fillRect(Config.WOODS_MIN_X, z1Y, ww, Config.WOODS_MAX_Y - z1Y);
-
-      // Flagstone forest entry path out of North Gate
-      ctx.fillStyle = 'rgba(148, 163, 184, 0.11)';
-      ctx.fillRect(Config.WOODS_GATE_X - 42, -140, 84, 140);
-
-      ctx.save();
-      ctx.strokeStyle = 'rgba(74, 222, 128, 0.24)';
-      ctx.lineWidth = 1;
-      ctx.setLineDash(DASH_8_8);
-      ctx.beginPath();
-      ctx.moveTo(Config.WOODS_MIN_X, z1Y);
-      ctx.lineTo(Config.WOODS_MAX_X, z1Y);
-      ctx.moveTo(Config.WOODS_MIN_X, z2Y);
-      ctx.lineTo(Config.WOODS_MAX_X, z2Y);
-      ctx.stroke();
-      ctx.restore();
-
-      ctx.font = 'bold 9px monospace';
-      ctx.textAlign = 'left';
-      ctx.fillStyle = 'rgba(134, 239, 172, 0.58)';
-      ctx.fillText('N · WHISPERING CANOPY', 24, z1Y + 14);
-      ctx.fillStyle = 'rgba(94, 234, 212, 0.55)';
-      ctx.fillText('ZONE 2 · MID CANOPY', 24, z2Y + 14);
-      ctx.fillStyle = 'rgba(192, 132, 252, 0.62)';
-      ctx.fillText('ZONE 3 · DEEP CANOPY', 24, Config.WOODS_MIN_Y + 18);
-    }
-
-    // 2. WEST WING — Bramble Hollow (Tighter ambush lanes, mossy amber floor & higher crate clusters)
-    if (isRectInFrustum(Config.WOODS_MIN_X, 0, westW, flankH, f)) {
-      const z1X = -FOREST_ZONE_1_MAX_DEPTH;
-      const z2X = -FOREST_ZONE_2_MAX_DEPTH;
-      ctx.fillStyle = '#10140f';
-      ctx.fillRect(Config.WOODS_MIN_X, 0, z2X - Config.WOODS_MIN_X, flankH);
-      ctx.fillStyle = '#151c14';
-      ctx.fillRect(z2X, 0, z1X - z2X, flankH);
-      ctx.fillStyle = '#1a2318';
-      ctx.fillRect(z1X, 0, 0 - z1X, flankH);
-
-      // Stone approach trail from West Gate
-      ctx.fillStyle = 'rgba(217, 119, 6, 0.11)';
-      ctx.fillRect(-150, Config.WEST_GATE_Y - 38, 150, 76);
-
-      ctx.save();
-      ctx.strokeStyle = 'rgba(217, 119, 6, 0.22)';
-      ctx.lineWidth = 1;
-      ctx.setLineDash(DASH_8_8);
-      ctx.beginPath();
-      ctx.moveTo(z1X, 0);
-      ctx.lineTo(z1X, flankH);
-      ctx.moveTo(z2X, 0);
-      ctx.lineTo(z2X, flankH);
-      ctx.stroke();
-      ctx.restore();
-
-      ctx.font = 'bold 9px monospace';
-      ctx.textAlign = 'left';
-      ctx.fillStyle = 'rgba(251, 191, 36, 0.58)';
-      ctx.fillText('W · BRAMBLE HOLLOW', Config.WOODS_MIN_X + 14, 24);
-    }
-
-    // 3. EAST WING — Sunken Glade (Cool mist-slate meadow & open kiting stone ring)
-    if (isRectInFrustum(Config.WORLD_W, 0, eastW, flankH, f)) {
-      const z1X = Config.WORLD_W + FOREST_ZONE_1_MAX_DEPTH;
-      const z2X = Config.WORLD_W + FOREST_ZONE_2_MAX_DEPTH;
-      ctx.fillStyle = '#0d1920';
-      ctx.fillRect(Config.WORLD_W, 0, z1X - Config.WORLD_W, flankH);
-      ctx.fillStyle = '#0a141a';
-      ctx.fillRect(z1X, 0, z2X - z1X, flankH);
-      ctx.fillStyle = '#081016';
-      ctx.fillRect(z2X, 0, Config.WOODS_MAX_X - z2X, flankH);
-
-      // Stone approach trail from East Gate + open glade kiting stone ring landmark
-      ctx.fillStyle = 'rgba(56, 189, 248, 0.10)';
-      ctx.fillRect(Config.WORLD_W, Config.EAST_GATE_Y - 38, 150, 76);
-      ctx.save();
-      ctx.strokeStyle = 'rgba(45, 212, 191, 0.22)';
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.arc(Config.WORLD_W + 255, 560, 74, 0, TWO_PI);
-      ctx.stroke();
-      ctx.setLineDash(DASH_8_8);
-      ctx.lineWidth = 1;
-      ctx.beginPath();
-      ctx.moveTo(z1X, 0);
-      ctx.lineTo(z1X, flankH);
-      ctx.moveTo(z2X, 0);
-      ctx.lineTo(z2X, flankH);
-      ctx.stroke();
-      ctx.restore();
-
-      ctx.font = 'bold 9px monospace';
-      ctx.textAlign = 'left';
-      ctx.fillStyle = 'rgba(94, 234, 212, 0.62)';
-      ctx.fillText('E · SUNKEN GLADE', Config.WORLD_W + 16, 24);
-    }
-
-    // Southern rocky cliff edges flanking the Mansion above the Hell Zone
-    if (isRectInFrustum(Config.WOODS_MIN_X, flankH - 20, ww, 48, f)) {
-      ctx.fillStyle = '#1f2937';
-      ctx.fillRect(Config.WOODS_MIN_X, flankH, westW, 20);
-      ctx.fillRect(Config.WORLD_W, flankH, eastW, 20);
-      ctx.strokeStyle = '#475569';
-      ctx.lineWidth = 1.5;
-      ctx.beginPath();
-      ctx.moveTo(Config.WOODS_MIN_X, flankH);
-      ctx.lineTo(0, flankH);
-      ctx.moveTo(Config.WORLD_W, flankH);
-      ctx.lineTo(Config.WOODS_MAX_X, flankH);
-      ctx.stroke();
-    }
-
-    // 4. MANSION INTERIOR (6 Distinct Rooms + Grand Cross Corridor)
-    if (isRectInFrustum(0, 0, Config.WORLD_W, Config.WORLD_H, f)) {
-      ctx.fillStyle = '#181c24';
-      ctx.fillRect(0, 0, Config.WORLD_W, Config.WORLD_H);
-
-      // Subtle distinct floor tint per room so all 6 rooms read uniquely
-      const roomFloorFill: Record<FloorStyle, string> = {
-        wood: '#211c18',
-        checker: '#1c2029',
-        slate: '#1a222b',
-        velvet: '#241925',
-        terra: '#241c1a',
-        rug: '#192320',
-      };
-      for (const rm of this.engine.rooms) {
-        if (!isRectInFrustum(rm.x, rm.y, rm.w, rm.h, f)) continue;
-        ctx.fillStyle = roomFloorFill[rm.floor] ?? '#1e2430';
-        ctx.fillRect(rm.x, rm.y, rm.w, rm.h);
-      }
-
-      // Highlight the Grand West-East Forest Corridor (rows 19..21)
-      ctx.fillStyle = 'rgba(34, 197, 94, 0.05)';
-      ctx.fillRect(0, 19 * Config.TILE, Config.WORLD_W, 3 * Config.TILE);
-
-      const T = Config.TILE;
-      const c0 = Math.max(0, Math.floor(f.minX / T)), c1 = Math.min(Config.COLS - 1, Math.floor(f.maxX / T));
-      const r0 = Math.max(0, Math.floor(f.minY / T)), r1 = Math.min(Config.ROWS - 1, Math.floor(f.maxY / T));
-      ctx.fillStyle = '#334155';
-      for (let r = r0; r <= r1; r++) for (let c = c0; c <= c1; c++) if (this.nav.map[r][c] === 1) ctx.fillRect(c * T, r * T, T, T);
-    }
-
-    // 5. ALL 3 FOREST GATES (North, West, East) + SOUTH HELL ZONE GATE LOCK
-    const westUnlocked = this.engine.matchAccountLevel >= 6;
-    const eastUnlocked = this.engine.matchAccountLevel >= 10;
-    const hellUnlocked = this.engine.matchAccountLevel >= 10;
-
-    ctx.save();
-    ctx.strokeStyle = '#4ade80';
-    ctx.lineWidth = 2;
-    ctx.setLineDash(DASH_6_6);
-    // North Gate (always unlocked)
-    if (isRectInFrustum(Config.WOODS_GATE_X - 100, -30, 200, 60, f)) {
-      ctx.beginPath();
-      ctx.moveTo(Config.WOODS_GATE_X - Config.WOODS_GATE_HALF_W, 0);
-      ctx.lineTo(Config.WOODS_GATE_X + Config.WOODS_GATE_HALF_W, 0);
-      ctx.stroke();
-      ctx.fillStyle = '#4ade80';
-      ctx.font = 'bold 10px monospace';
-      ctx.textAlign = 'center';
-      ctx.fillText('▲ N · FOREST GATE', Config.WOODS_GATE_X, -9);
-    }
-
-    // West Gate (Unlocks Lv.6)
-    if (isRectInFrustum(-80, Config.WEST_GATE_Y - 85, 160, 170, f)) {
-      if (westUnlocked) {
-        ctx.strokeStyle = '#fbbf24';
-        ctx.lineWidth = 2;
-        ctx.setLineDash(DASH_6_6);
-        ctx.beginPath();
-        ctx.moveTo(0, Config.WEST_GATE_Y - Config.SIDE_GATE_HALF_H);
-        ctx.lineTo(0, Config.WEST_GATE_Y + Config.SIDE_GATE_HALF_H);
-        ctx.stroke();
-        ctx.fillStyle = '#fbbf24';
-        ctx.font = 'bold 9px monospace';
-        ctx.textAlign = 'right';
-        ctx.fillText('◀ W · BRAMBLE', -8, Config.WEST_GATE_Y + 3);
-      } else {
-        ctx.setLineDash([]);
-        ctx.fillStyle = '#334155';
-        ctx.fillRect(0, Config.WEST_GATE_Y - Config.SIDE_GATE_HALF_H, 40, Config.SIDE_GATE_HALF_H * 2);
-        ctx.strokeStyle = '#ef4444';
-        ctx.lineWidth = 3;
-        ctx.beginPath();
-        ctx.moveTo(2, Config.WEST_GATE_Y - Config.SIDE_GATE_HALF_H);
-        ctx.lineTo(2, Config.WEST_GATE_Y + Config.SIDE_GATE_HALF_H);
-        ctx.stroke();
-        ctx.fillStyle = 'rgba(15, 23, 42, 0.92)';
-        ctx.fillRect(4, Config.WEST_GATE_Y - 11, 52, 22);
-        ctx.strokeStyle = '#f59e0b';
-        ctx.lineWidth = 1.5;
-        ctx.strokeRect(4, Config.WEST_GATE_Y - 11, 52, 22);
-        ctx.fillStyle = '#fbbf24';
-        ctx.font = 'bold 10px monospace';
-        ctx.textAlign = 'center';
-        ctx.fillText('🔒 LV.6', 30, Config.WEST_GATE_Y + 4);
-      }
-    }
-
-    // East Gate (Unlocks Lv.10)
-    if (isRectInFrustum(Config.WORLD_W - 80, Config.EAST_GATE_Y - 85, 160, 170, f)) {
-      if (eastUnlocked) {
-        ctx.strokeStyle = '#5eead4';
-        ctx.lineWidth = 2;
-        ctx.setLineDash(DASH_6_6);
-        ctx.beginPath();
-        ctx.moveTo(Config.WORLD_W, Config.EAST_GATE_Y - Config.SIDE_GATE_HALF_H);
-        ctx.lineTo(Config.WORLD_W, Config.EAST_GATE_Y + Config.SIDE_GATE_HALF_H);
-        ctx.stroke();
-        ctx.fillStyle = '#5eead4';
-        ctx.font = 'bold 9px monospace';
-        ctx.textAlign = 'left';
-        ctx.fillText('E · GLADE ▶', Config.WORLD_W + 8, Config.EAST_GATE_Y + 3);
-      } else {
-        ctx.setLineDash([]);
-        ctx.fillStyle = '#334155';
-        ctx.fillRect(
-          Config.WORLD_W - 40,
-          Config.EAST_GATE_Y - Config.SIDE_GATE_HALF_H,
-          40,
-          Config.SIDE_GATE_HALF_H * 2,
-        );
-        ctx.strokeStyle = '#ef4444';
-        ctx.lineWidth = 3;
-        ctx.beginPath();
-        ctx.moveTo(Config.WORLD_W - 2, Config.EAST_GATE_Y - Config.SIDE_GATE_HALF_H);
-        ctx.lineTo(Config.WORLD_W - 2, Config.EAST_GATE_Y + Config.SIDE_GATE_HALF_H);
-        ctx.stroke();
-        ctx.fillStyle = 'rgba(15, 23, 42, 0.92)';
-        ctx.fillRect(Config.WORLD_W - 60, Config.EAST_GATE_Y - 11, 56, 22);
-        ctx.strokeStyle = '#f59e0b';
-        ctx.lineWidth = 1.5;
-        ctx.strokeRect(Config.WORLD_W - 60, Config.EAST_GATE_Y - 11, 56, 22);
-        ctx.fillStyle = '#fbbf24';
-        ctx.font = 'bold 10px monospace';
-        ctx.textAlign = 'center';
-        ctx.fillText('🔒 LV.10', Config.WORLD_W - 32, Config.EAST_GATE_Y + 4);
-      }
-    }
-
-    // Southern Hell Zone Gate Barrier (Unlocks Lv.10)
-    const hb = this.engine.hellZone.bounds;
-    if (!hellUnlocked && isRectInFrustum(hb.gateX - hb.gateHalfW - 20, hb.gateY - 50, hb.gateHalfW * 2 + 40, 80, f)) {
-      ctx.setLineDash([]);
-      ctx.fillStyle = '#1e293b';
-      ctx.fillRect(hb.gateX - hb.gateHalfW, hb.gateY - 38, hb.gateHalfW * 2, 38);
-      // Heavy iron vertical bars across the Hell archway
-      ctx.strokeStyle = '#64748b';
-      ctx.lineWidth = 3;
-      for (let bx = hb.gateX - hb.gateHalfW + 14; bx <= hb.gateX + hb.gateHalfW - 14; bx += 22) {
-        ctx.beginPath();
-        ctx.moveTo(bx, hb.gateY - 36);
-        ctx.lineTo(bx, hb.gateY - 2);
-        ctx.stroke();
-      }
-      ctx.strokeStyle = '#ef4444';
-      ctx.lineWidth = 3;
-      ctx.strokeRect(hb.gateX - hb.gateHalfW, hb.gateY - 38, hb.gateHalfW * 2, 38);
-      ctx.fillStyle = 'rgba(15, 23, 42, 0.94)';
-      ctx.fillRect(hb.gateX - 42, hb.gateY - 29, 84, 22);
-      ctx.strokeStyle = '#f59e0b';
-      ctx.lineWidth = 1.5;
-      ctx.strokeRect(hb.gateX - 42, hb.gateY - 29, 84, 22);
-      ctx.fillStyle = '#fbbf24';
-      ctx.font = 'bold 11px monospace';
-      ctx.textAlign = 'center';
-      ctx.fillText('🔒 LV.10', hb.gateX, hb.gateY - 14);
-    }
-    ctx.restore();
+    this.terrainCache.render(ctx, f, {
+      rooms: this.engine.rooms,
+      navMap: this.nav.map,
+      matchAccountLevel: this.engine.matchAccountLevel,
+      hellGate: this.engine.hellZone.bounds,
+    });
   }
 
   private drawWoods(ctx: CanvasRenderingContext2D, f: CameraFrustum): void {
@@ -1884,6 +1695,14 @@ export class Renderer25D {
     ctx.lineWidth = 1;
   }
 
+  private getLightingStamps(): BlackoutLightingStamps | null {
+    if (!this.lightingStampsInit) {
+      this.lightingStampsInit = true;
+      this.lightingStamps = createBlackoutLightingStamps();
+    }
+    return this.lightingStamps;
+  }
+
   private drawBlackoutOverlay(
     ctx: CanvasRenderingContext2D,
     pSurv: Survivor | null,
@@ -1906,6 +1725,9 @@ export class Renderer25D {
     );
     if (!vis.active) return;
 
+    const stamps = this.getLightingStamps();
+    if (!stamps) return;
+
     const px =
       pSurv && pSurv.alive
         ? (pSurv.x - this.cam.x + shkX) * this.cam.zoom + Config.VIEW_W / 2
@@ -1915,39 +1737,36 @@ export class Renderer25D {
         ? (pSurv.y - this.cam.y + shkY) * this.cam.zoom + Config.VIEW_H / 2
         : Config.VIEW_H / 2;
 
-    const maxEdgeDist = Math.max(
-      vis.outerRadius + 64,
-      Math.hypot(Math.max(px, Config.VIEW_W - px), Math.max(py, Config.VIEW_H - py)),
-    );
-    const innerStop = Math.max(0.02, Math.min(0.45, vis.innerRadius / maxEdgeDist));
-    const outerStop = Math.max(innerStop + 0.06, Math.min(0.84, vis.outerRadius / maxEdgeDist));
-    const midStop = innerStop + (outerStop - innerStop) * 0.48;
-    const farStop = Math.min(0.96, outerStop + (1 - outerStop) * 0.28);
     const maxA = Math.min(MAX_SHADOW_OVERLAY_ALPHA, vis.maxAlpha);
 
     ctx.save();
-    // Soft radial personal vision halo illumination around the survivor
+    // Soft radial personal vision halo illumination around the survivor (pre-baked stamp)
     if (pSurv && pSurv.alive) {
-      const glow = ctx.createRadialGradient(px, py, 0, px, py, vis.outerRadius * 1.15);
-      glow.addColorStop(0, vis.isBlackout ? 'rgba(226,232,240,0.12)' : 'rgba(226,232,240,0.08)');
-      glow.addColorStop(0.62, vis.isBlackout ? 'rgba(148,163,184,0.04)' : 'rgba(148,163,184,0.025)');
-      glow.addColorStop(1, 'rgba(148,163,184,0)');
-      ctx.fillStyle = glow;
-      ctx.beginPath();
-      ctx.arc(px, py, vis.outerRadius * 1.15, 0, TWO_PI);
-      ctx.fill();
+      const glowR = vis.outerRadius * 1.15;
+      const glowStamp = vis.isBlackout ? stamps.visionGlowBlackout : stamps.visionGlowNight;
+      ctx.drawImage(glowStamp, px - glowR, py - glowR, glowR * 2, glowR * 2);
     }
 
-    // Deepened horror darkness overlay: clear core halo -> murky medium-far corridors & woods (max 88% alpha)
-    const grad = ctx.createRadialGradient(px, py, 0, px, py, maxEdgeDist);
-    grad.addColorStop(0, 'rgba(2,4,9,0)');
-    grad.addColorStop(innerStop, 'rgba(2,4,9,0)');
-    grad.addColorStop(midStop, `rgba(2,4,9,${(maxA * 0.42).toFixed(3)})`);
-    grad.addColorStop(outerStop, `rgba(2,4,9,${(maxA * 0.86).toFixed(3)})`);
-    grad.addColorStop(farStop, `rgba(2,4,9,${maxA.toFixed(3)})`);
-    grad.addColorStop(1, `rgba(2,4,9,${maxA.toFixed(3)})`);
-    ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, Config.VIEW_W, Config.VIEW_H);
+    // Deepened horror darkness overlay: composite reusable offscreen darkness mask + cutout stamp (max 88% alpha)
+    const dCtx = stamps.darknessCtx;
+    const bufScale = stamps.darknessScale;
+    const bw = stamps.darknessBuffer.width;
+    const bh = stamps.darknessBuffer.height;
+    dCtx.globalCompositeOperation = 'source-over';
+    dCtx.globalAlpha = 1;
+    dCtx.fillStyle = '#020409';
+    dCtx.fillRect(0, 0, bw, bh);
+
+    dCtx.globalCompositeOperation = 'destination-out';
+    const cutR = vis.outerRadius * 2.0 * bufScale;
+    const bpx = px * bufScale;
+    const bpy = py * bufScale;
+    dCtx.drawImage(stamps.visionCutout, bpx - cutR, bpy - cutR, cutR * 2, cutR * 2);
+    dCtx.globalCompositeOperation = 'source-over';
+
+    ctx.globalAlpha = maxA;
+    ctx.drawImage(stamps.darknessBuffer, 0, 0, Config.VIEW_W, Config.VIEW_H);
+    ctx.globalAlpha = 1;
 
     // Subtle interior room lighting & brief electrical flicker when Monster approaches the door
     if (pSurv && pSurv.alive && pSurv.roomId !== null && this.engine.inOwnRoom(pSurv)) {
@@ -1971,24 +1790,23 @@ export class Renderer25D {
           const bulbR = Math.max(rw, rh) * 0.72;
           ctx.save();
           ctx.globalCompositeOperation = 'lighter';
-          const rGrad = ctx.createRadialGradient(rcx, rcy, 0, rcx, rcy, bulbR);
-          rGrad.addColorStop(0, `rgba(253, 224, 138, ${(0.15 * bulbGain).toFixed(3)})`);
-          rGrad.addColorStop(0.65, `rgba(245, 158, 11, ${(0.07 * bulbGain).toFixed(3)})`);
-          rGrad.addColorStop(1, 'rgba(245, 158, 11, 0)');
-          ctx.fillStyle = rGrad;
-          ctx.fillRect(rx, ry, rw, rh);
+          ctx.globalAlpha = bulbGain;
+          ctx.drawImage(stamps.roomBulb, rcx - bulbR, rcy - bulbR, bulbR * 2, bulbR * 2);
           ctx.restore();
         }
 
         if (flickerDim > 0.04) {
-          ctx.fillStyle = `rgba(2, 4, 9, ${(0.62 * flickerDim).toFixed(3)})`;
+          ctx.globalAlpha = 0.62 * flickerDim;
+          ctx.fillStyle = '#020409';
           ctx.fillRect(rx, ry, rw, rh);
+          ctx.globalAlpha = 1;
         }
         ctx.restore();
       }
     }
 
     // Warm sanctuary illumination pools around lit Forest Warding Shrines cutting softly through night shadows
+    let shrinePassActive = false;
     for (let i = 0; i < this.engine.forestShrines.length; i++) {
       const sh = this.engine.forestShrines[i];
       if (sh.litT <= 0) continue;
@@ -1996,16 +1814,14 @@ export class Renderer25D {
       const sy = (sh.y - this.cam.y + shkY) * this.cam.zoom + Config.VIEW_H / 2;
       const sr = SHRINE_LIGHT_RADIUS * this.cam.zoom;
       if (sx + sr < 0 || sx - sr > Config.VIEW_W || sy + sr < 0 || sy - sr > Config.VIEW_H) continue;
-      ctx.save();
-      ctx.globalCompositeOperation = 'lighter';
-      const sGrad = ctx.createRadialGradient(sx, sy, 0, sx, sy, sr);
-      sGrad.addColorStop(0, 'rgba(251, 191, 36, 0.28)');
-      sGrad.addColorStop(0.55, 'rgba(245, 158, 11, 0.12)');
-      sGrad.addColorStop(1, 'rgba(245, 158, 11, 0)');
-      ctx.fillStyle = sGrad;
-      ctx.beginPath();
-      ctx.arc(sx, sy, sr, 0, TWO_PI);
-      ctx.fill();
+      if (!shrinePassActive) {
+        ctx.save();
+        ctx.globalCompositeOperation = 'lighter';
+        shrinePassActive = true;
+      }
+      ctx.drawImage(stamps.shrineLight, sx - sr, sy - sr, sr * 2, sr * 2);
+    }
+    if (shrinePassActive) {
       ctx.restore();
     }
 

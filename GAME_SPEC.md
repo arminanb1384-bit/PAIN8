@@ -31,7 +31,8 @@
 - `types.ts`: Shared simulation, HUD snapshot, command bus, and world entity interfaces.
 - `worldGeometry.ts`: Mansion footprint, 3-sided Forest wings (`north`, `west`, `east`), gate coordinates, depth/zone helpers.
 - `nav.ts`: 18×32 Mansion tile map, Forest/Hell gate gating, A* pathfinding, circle-vs-tile/tree collision, LOS raycasting.
-- `engine.ts`: Core `GameEngine` loop, phase state machine (`PREP`/`NIGHT`/`DAY`), doors/turrets, Black Market hooks, thin Woods/Combat/HUD delegators.
+- `engine.ts`: Core `GameEngine` loop, phase state machine (`PREP`/`NIGHT`/`DAY`), Black Market hooks, thin Woods/Combat/RoomDefense/HUD delegators.
+- `roomDefenseSystem.ts`: Extracted room setup (`createRooms`), room claiming, passive/printer/Overclock income rate, doorway kill-zone/LOS checks, and room-defense simulation (`updateRooms`: door regen/brace/SOS, printers, drones, frost coils, turrets).
 - `hudViewModel.ts`: Extracted read-only HUD snapshot and contextual drawer view-model builders (`getHudSnapshot`, `getDrawerViewModel`).
 - `woodsSystem.ts`: Extracted Cursed Forest trees, Warding Shrines, breakable Wooden/Silver Crates, geometric pickups, and Stalker/Brute & Raid Zombie simulation.
 - `combatSystem.ts`: Extracted firearm/shotgun/rifle firing, survivor & monster damage intake, HP threshold spoils, dodge i-frames & Perfect Dodge, Monster melee & Perfect Brace parry, and projectile collision simulation.
@@ -39,7 +40,7 @@
 - `bots.ts`: Brain 2 `BotController` — AI Survivor FSM + AI Monster directional vision/sound hunting, door sieges, retreats.
 - `blackMarket.ts`: Black Market repair/trading, Blood Bait, Power Cut, Mimic Crates, structure mutations, Cursed Emeralds.
 - `cursedContracts.ts` & `metaProgression.ts`: Match-start Cursed Contracts and account progression / gear / perks.
-- `renderer.ts` & `rendererVfx.ts`: Canvas 2D world/entity/lighting/darkness/gate-lock/minimap rendering & VFX helpers.
+- `renderer.ts`, `rendererWorld.ts`, & `rendererVfx.ts`: Canvas 2D entity/lighting/darkness/minimap rendering (pre-baked radial light-mask stamps), cached offscreen static world terrain/walls/gates layer, and VFX helpers.
 - `runtime.ts`, `audio.ts`, `assets.ts`, `uiAssets.ts`: Frame driver, WebAudio synth, procedural palette/icon helpers.
 - `*.test.ts`: Headless suites (`progressionGates`, `tacticalLoops`, `aiDirector`, `bots`, `balanceSim`, `zombies`, `overhaul`, `monsterOverhaul`, `engine`).
 
