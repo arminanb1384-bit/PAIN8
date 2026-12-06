@@ -142,6 +142,61 @@ export class GridNav {
     return { x: (c + 0.5) * this.tile, y: (r + 0.5) * this.tile };
   }
 
+  private getRoomTileBounds(rm: Room): {
+    minC: number;
+    maxC: number;
+    minR: number;
+    maxR: number;
+  } {
+    const isLeft = rm.doorCol <= 6;
+    const minC = isLeft ? 1 : rm.doorCol + 1;
+    const maxC = isLeft ? rm.doorCol - 1 : this.cols - 2;
+    const dr0 = rm.doorRows[0];
+    let minR = 1;
+    let maxR = 8;
+    if (dr0 >= 23) {
+      minR = 23;
+      maxR = 30;
+    } else if (dr0 >= 10) {
+      minR = 10;
+      maxR = 17;
+    }
+    return { minC, maxC, minR, maxR };
+  }
+
+  private pushMonsterOutOfIntactRooms(
+    ent: CollidableActor,
+    rooms: readonly Room[],
+    centerOnly = false,
+  ): void {
+    const r = ent.radius;
+    const t = this.tile;
+    const margin = centerOnly ? 0 : r - 0.5;
+    for (let i = 0; i < rooms.length; i++) {
+      const rm = rooms[i];
+      if (rm.ownerId === null || rm.doorBroken) continue;
+      const b = this.getRoomTileBounds(rm);
+      const minY = b.minR * t;
+      const maxY = (b.maxR + 1) * t;
+      if (ent.y + margin <= minY || ent.y - margin >= maxY) continue;
+
+      const isLeft = rm.doorCol <= 6;
+      if (isLeft) {
+        const roomMinX = b.minC * t;
+        const doorOuterX = (rm.doorCol + 1) * t;
+        if (ent.x + margin > roomMinX && ent.x - margin < doorOuterX) {
+          ent.x = Math.max(rm.door.outX, doorOuterX + r);
+        }
+      } else {
+        const doorOuterX = rm.doorCol * t;
+        const roomMaxX = (b.maxC + 1) * t;
+        if (ent.x - margin < roomMaxX && ent.x + margin > doorOuterX) {
+          ent.x = Math.min(rm.door.outX, doorOuterX - r);
+        }
+      }
+    }
+  }
+
   isTileBlocked(
     c: number,
     r: number,
@@ -158,10 +213,21 @@ export class GridNav {
       if (r === this.rows - 1 && c >= 7 && c <= 10) return !this.isHellZoneUnlocked();
       return false;
     }
+    if (val === 2 && isMonster) {
+      for (let i = 0; i < rooms.length; i++) {
+        const rm = rooms[i];
+        if (rm.ownerId === null || rm.doorBroken) continue;
+        const b = this.getRoomTileBounds(rm);
+        if (c >= b.minC && c <= b.maxC && r >= b.minR && r <= b.maxR) {
+          return true;
+        }
+      }
+    }
     if (val === 3) {
       for (const rm of rooms) {
         if (c === rm.doorCol && (r === rm.doorRows[0] || r === rm.doorRows[1])) {
           if (rm.doorBroken) return false;
+          if (isMonster && rm.ownerId !== null) return true;
           if (rm.ownerId === null && rm.doorOpenAmt > 0.55 && !(rm.tempClosedT && rm.tempClosedT > 0)) {
             return false;
           }
@@ -632,7 +698,10 @@ export class GridNav {
     isMonster: boolean,
   ): void {
     const dist = Math.hypot(dx, dy);
-    if (dist < 0.0001) return;
+    if (dist < 0.0001) {
+      if (isMonster) this.pushMonsterOutOfIntactRooms(ent, rooms, false);
+      return;
+    }
     const nx = dx / dist;
     const ny = dy / dist;
     const steps = Math.max(1, Math.ceil(dist / 6));
@@ -723,6 +792,9 @@ export class GridNav {
   ): void {
     const r = ent.radius;
     const t = this.tile;
+    if (isMonster) {
+      this.pushMonsterOutOfIntactRooms(ent, rooms, true);
+    }
     for (let iter = 0; iter < 2; iter++) {
       // 1. Mansion tile collisions whenever entity overlaps the [0..WORLD_W] x [0..WORLD_H] footprint
       if (
@@ -816,6 +888,9 @@ export class GridNav {
       ) {
         ent.y = Config.WORLD_H - this.tile - r;
       }
+    }
+    if (isMonster) {
+      this.pushMonsterOutOfIntactRooms(ent, rooms, false);
     }
   }
 

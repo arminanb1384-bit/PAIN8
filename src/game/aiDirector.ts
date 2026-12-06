@@ -120,8 +120,8 @@ const ADJACENT_REGIONS: Readonly<Record<DirectorRegionId, readonly DirectorRegio
 };
 
 /** Hard bounds for the post-peak AI Survivor detour (PEAK_FADE + BREATHER combined) */
-export const DIRECTOR_MIN_DETOUR_SEC = 8.0;
-export const DIRECTOR_MAX_DETOUR_SEC = 12.0;
+export const DIRECTOR_MIN_DETOUR_SEC = 6.0;
+export const DIRECTOR_MAX_DETOUR_SEC = 9.0;
 
 /** Target Player share of major engagements (center of the strict 60%-70% window) */
 const TARGET_PLAYER_PRESSURE_SHARE = 0.65;
@@ -181,12 +181,12 @@ export class HorrorAIDirector {
   private stageTimer = 0;
   private menace = 18;
   private buildUpCapSec = 9.0;
-  private peakTargetSec = 4.4;
+  private peakTargetSec = 7.0;
   private peakActivePressureT = 0;
 
-  // Strictly capped 8-12s post-peak AI Survivor detour clock (covers PEAK_FADE + BREATHER)
-  private detourBudgetSec = 10.0;
-  private detourFadeSec = 4.0;
+  // Strictly capped 6-9s post-peak AI Survivor detour clock (covers PEAK_FADE + BREATHER)
+  private detourBudgetSec = 7.5;
+  private detourFadeSec = 3.2;
   private detourElapsedT = 0;
   private detourRoomId: number | null = null;
   private lastDetourRoomId: number | null = null;
@@ -196,6 +196,8 @@ export class HorrorAIDirector {
   private botMajorEngagements = 0;
   private playerSiegeSec = 0;
   private botSiegeSec = 0;
+  private playerChaseSec = 0;
+  private botChaseSec = 0;
   private activeEngagementSide: 'none' | 'player' | 'bot' = 'none';
   private engagementIdleT = 0;
   private consecutivePlayerBeats = 0;
@@ -241,10 +243,10 @@ export class HorrorAIDirector {
     this.stageTimer = 0;
     this.menace = 18;
     this.buildUpCapSec = 9.0;
-    this.peakTargetSec = 4.4;
+    this.peakTargetSec = 7.0;
     this.peakActivePressureT = 0;
-    this.detourBudgetSec = 10.0;
-    this.detourFadeSec = 4.0;
+    this.detourBudgetSec = 7.5;
+    this.detourFadeSec = 3.2;
     this.detourElapsedT = 0;
     this.detourRoomId = null;
     this.lastDetourRoomId = null;
@@ -252,6 +254,8 @@ export class HorrorAIDirector {
     this.botMajorEngagements = 0;
     this.playerSiegeSec = 0;
     this.botSiegeSec = 0;
+    this.playerChaseSec = 0;
+    this.botChaseSec = 0;
     this.activeEngagementSide = 'none';
     this.engagementIdleT = 0;
     this.consecutivePlayerBeats = 0;
@@ -297,6 +301,8 @@ export class HorrorAIDirector {
     playerSiegeSec: number;
     botSiegeSec: number;
     playerSiegeShare: number;
+    playerChaseSec: number;
+    playerActiveEngagementSec: number;
   } {
     const total = this.playerMajorEngagements + this.botMajorEngagements;
     const totalSiege = this.playerSiegeSec + this.botSiegeSec;
@@ -308,6 +314,8 @@ export class HorrorAIDirector {
       botSiegeSec: this.botSiegeSec,
       playerSiegeShare:
         totalSiege > 0 ? this.playerSiegeSec / totalSiege : TARGET_PLAYER_PRESSURE_SHARE,
+      playerChaseSec: this.playerChaseSec,
+      playerActiveEngagementSec: this.playerSiegeSec + this.playerChaseSec,
     };
   }
 
@@ -324,13 +332,21 @@ export class HorrorAIDirector {
 
   /**
    * Called by Brain 2 when Player's room defenses repel the Monster from the Player's door
-   * or when a Player door siege concludes, immediately entering PEAK_FADE -> capped AI detour.
+   * or when a Player door siege concludes, immediately entering PEAK_FADE -> capped 6-9s AI detour.
+   * Returns the exact remaining detour seconds so Brain 2 aligns cooldowns without stale overruns.
    */
-  notifyPlayerDoorRepelled(world: WorldView, monster: Monster): void {
+  notifyPlayerDoorRepelled(world: WorldView, monster: Monster): number {
     this.menace = Math.max(this.menace, 76);
     if (this.stage === 'BUILD_UP' || this.stage === 'SUSTAIN_PEAK') {
       this.enterPeakFade(world, monster);
     }
+    return this.getDetourRemainingSec();
+  }
+
+  /** Remaining seconds in the current PEAK_FADE / BREATHER detour (0 outside detour). */
+  getDetourRemainingSec(): number {
+    if (this.stage !== 'PEAK_FADE' && this.stage !== 'BREATHER') return 0;
+    return Math.max(0, this.detourBudgetSec - this.detourElapsedT);
   }
 
   /**
@@ -344,7 +360,7 @@ export class HorrorAIDirector {
       this.stageTimer = 0;
       this.detourElapsedT = 0;
       this.detourBudgetSec = this.rollDetourBudgetSec();
-      this.detourFadeSec = clamp(this.detourBudgetSec * 0.42, 3.4, 4.8);
+      this.detourFadeSec = clamp(this.detourBudgetSec * 0.42, 2.5, 3.8);
       this.detourRoomId = null;
     }
   }
@@ -356,7 +372,7 @@ export class HorrorAIDirector {
     this.detourRoomId = null;
     if (
       (this.stage === 'PEAK_FADE' || this.stage === 'BREATHER') &&
-      this.detourElapsedT >= 5.0
+      this.detourElapsedT >= 4.5
     ) {
       this.enterBuildUp();
     }
@@ -383,13 +399,13 @@ export class HorrorAIDirector {
   }
 
   private rollDetourBudgetSec(): number {
-    // Strictly capped in [8.0 .. 12.0] seconds!
-    // Breezing player (ddaScore > 0) or under-pressured player (share < 0.65) -> tighter detour (~8.1..9.5s)
-    // Struggling player (ddaScore < 0) or over-pressured player (share > 0.65) -> fuller breather (~10.5..11.9s)
+    // Strictly capped in [6.0 .. 9.0] seconds!
+    // Breezing player (ddaScore > 0) or under-pressured player (share < 0.65) -> tighter detour (~6.0..7.2s)
+    // Struggling player (ddaScore < 0) or over-pressured player (share > 0.65) -> fuller breather (~7.8..9.0s)
     const shareError = TARGET_PLAYER_PRESSURE_SHARE - this.getSmoothedPlayerShare();
-    const ddaShift = -this.ddaScore * 1.25;
-    const shareShift = -shareError * 7.5;
-    const base = 9.8 + (this.rng() - 0.5) * 1.2 + ddaShift + shareShift;
+    const ddaShift = -this.ddaScore * 1.0;
+    const shareShift = -shareError * 6.0;
+    const base = 7.5 + (this.rng() - 0.5) * 1.0 + ddaShift + shareShift;
     return clamp(base, DIRECTOR_MIN_DETOUR_SEC, DIRECTOR_MAX_DETOUR_SEC);
   }
 
@@ -412,10 +428,9 @@ export class HorrorAIDirector {
     this.peakActivePressureT = 0;
     this.detourElapsedT = 0;
     this.detourRoomId = null;
-    // Sustain Peak delivers 3.2-5.0s of real active pressure on the Player (shorter when struggling)
-    const minPeak = this.ddaScore < -0.25 ? 3.2 : 4.05;
-    const ddaShift = this.ddaScore * 0.45;
-    this.peakTargetSec = clamp(4.45 + (this.rng() - 0.5) * 0.7 + ddaShift, minPeak, 5.0);
+    // Sustain Peak delivers 6.0-8.0s of real active chasing or door-sieging pressure on the Player
+    const ddaShift = this.ddaScore * 0.75;
+    this.peakTargetSec = clamp(7.0 + (this.rng() - 0.5) * 1.1 + ddaShift, 6.0, 8.0);
   }
 
   private enterPeakFade(world: WorldView, monster: Monster): void {
@@ -423,7 +438,7 @@ export class HorrorAIDirector {
     this.stageTimer = 0;
     this.detourElapsedT = 0;
     this.detourBudgetSec = this.rollDetourBudgetSec();
-    this.detourFadeSec = clamp(this.detourBudgetSec * 0.42, 3.4, 4.8);
+    this.detourFadeSec = clamp(this.detourBudgetSec * 0.42, 2.5, 3.8);
 
     // Closed-loop 60-70% Player engagement share regulator:
     // - Always hunt an AI bot room on the first detour (botMajorEngagements === 0) or whenever
@@ -687,6 +702,11 @@ export class HorrorAIDirector {
       } else if (siegingAiDoor) {
         this.botSiegeSec += dt;
       }
+      if (chasingPlayer) {
+        this.playerChaseSec += dt;
+      } else if (chasingAiBot) {
+        this.botChaseSec += dt;
+      }
       const currentSide: 'none' | 'player' | 'bot' =
         chasingPlayer || engagingPlayerRoom
           ? 'player'
@@ -781,21 +801,19 @@ export class HorrorAIDirector {
       this.stageTimer += dt;
 
       if (this.stage === 'BUILD_UP') {
-        const peakMenaceThreshold = clamp(40 - this.ddaScore * 6, 33, 47);
-
-        // Only enter SUSTAIN_PEAK once real Player Chase/Siege tension has actually arrived
-        // (never burn a Sustain Peak & trigger an AI detour while Monster is far away or patrolling!)
-        if (chasingPlayer || siegingPlayerDoor || this.menace >= peakMenaceThreshold) {
+        // Only enter SUSTAIN_PEAK once actual chasing or Player door-sieging begins
+        // (never burn a Sustain Peak from passive closeProximityPressure hallway walk-bys!)
+        if (chasingPlayer || siegingPlayerDoor) {
           this.enterSustainPeak();
         }
       } else if (this.stage === 'SUSTAIN_PEAK') {
         if (chasingPlayer || siegingPlayerDoor) {
           this.peakActivePressureT += dt;
         }
-        const menaceSaturation = clamp(82 + this.ddaScore * 5, 75, 90);
-        const minPeakActiveSec = this.ddaScore < -0.25 ? 3.2 : 4.05;
-        // 3-5s of real active pressure on Player, with a 10s hard wall-clock ceiling so peak never stalls
-        const maxPeakWallCap = chasingPlayer ? 11.0 : 9.8;
+        const menaceSaturation = clamp(88 + this.ddaScore * 5, 82, 95);
+        const minPeakActiveSec = this.ddaScore < -0.25 ? 6.0 : 6.4;
+        // 6.0-8.0s of real active pressure on Player, with a 14.5s wall cap so travel time never aborts a peak
+        const maxPeakWallCap = 14.5;
 
         if (
           this.peakActivePressureT >= this.peakTargetSec ||

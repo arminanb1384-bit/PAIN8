@@ -29,6 +29,7 @@ interface SimMetrics {
   playerSiegeSec: number;
   botSiegeSec: number;
   playerSiegeShare: number;
+  playerActiveEngagementSec: number;
   playerDmgDealt: number;
 }
 
@@ -358,6 +359,7 @@ function runSimulatedMatch(
       playerSiegeSec: engStats.playerSiegeSec,
       botSiegeSec: engStats.botSiegeSec,
       playerSiegeShare: engStats.playerSiegeShare,
+      playerActiveEngagementSec: engStats.playerActiveEngagementSec,
       playerDmgDealt: Math.round(playerDmg),
     };
   });
@@ -406,9 +408,9 @@ test('Invariant (d) Deterministic Asymmetric Senses: Stalkers ignore Sound Rippl
     engine.zombies = [stalker, brute];
 
     // Place Stalker facing East (+X), emit gunfire/crate/shrine/decoy Sound Ripples behind it
-    stalker.x = 520;
+    stalker.x = 700;
     stalker.y = -210;
-    stalker.homeX = 520;
+    stalker.homeX = 700;
     stalker.homeY = -210;
     stalker.aimAngle = 0;
     stalker.facing = 1;
@@ -425,12 +427,10 @@ test('Invariant (d) Deterministic Asymmetric Senses: Stalkers ignore Sound Rippl
 
     player.x = 245; // 65px directly in front of Brute, far from Stalker
     player.y = -210;
-    engine.noiseRipples = [];
-    engine.emitNoiseRipple(430, -210, 290, '#fbbf24', 'decoy'); // Right behind Stalker (90px away), outside Brute's range (250px? wait 430-180=250!)
 
-    // Put Stalker & Brute far enough apart so Brute tests pure LOS with zero noise
+    // Put Stalker & Brute far enough apart (450px >> 345px hearRange) so Brute tests pure LOS with zero noise
     engine.noiseRipples = [];
-    engine.emitNoiseRipple(450, -210, 220, '#fbbf24', 'decoy'); // 70px behind Stalker, 270px (>253px) from Brute
+    engine.emitNoiseRipple(630, -210, 220, '#fbbf24', 'decoy'); // 70px behind Stalker, 450px (>345px) from Brute
 
     const stalkerStartX = stalker.x;
     const bruteStartX = brute.x;
@@ -489,10 +489,17 @@ test('Mediocre-Policy Headless Balance Simulation across Lv.1 and Lv.10 (Invaria
       passiveRuns.filter((r) => r.playerDoorBreached || !r.playerAliveAtEnd).length /
       passiveRuns.length;
 
+    const sumPlayerActiveSec = activeRuns.reduce(
+      (acc, r) => acc + r.playerActiveEngagementSec,
+      0,
+    );
+    const avgPlayerActiveSec = sumPlayerActiveSec / activeRuns.length;
+
     console.log(
       `[BalanceSim Lv.${accountLevel}] botSoloKills=${totalBotSoloKills}, ` +
         `playerEngShare=${(aggPlayerShare * 100).toFixed(1)}% (${sumPlayerEng}/${sumPlayerEng + sumBotEng}), ` +
         `playerSiegeShare=${(aggSiegeShare * 100).toFixed(1)}% (${sumPlayerSiegeSec.toFixed(1)}s/${(sumPlayerSiegeSec + sumBotSiegeSec).toFixed(1)}s), ` +
+        `avgPlayerActive=${avgPlayerActiveSec.toFixed(1)}s, ` +
         `monsterBotKills=${totalBotKillsByMonster}, maxMonsterLv=${maxMonsterLv}, ` +
         `activeN1Surv=${(activeN1SurvRate * 100).toFixed(0)}%, activeEndSurv=${(activeAliveEndRate * 100).toFixed(0)}%, ` +
         `passiveEndSurv=${(passiveAliveEndRate * 100).toFixed(0)}%, passiveBreach=${(passiveBreachRate * 100).toFixed(0)}%`,
@@ -510,9 +517,13 @@ test('Mediocre-Policy Headless Balance Simulation across Lv.1 and Lv.10 (Invaria
       `Lv.${accountLevel}: AI bots must NEVER kill Monster under 2 minutes`,
     );
 
-    // (b) True 60-70% Player Pressure Split (real door-siege time + aggregate engagement share) & Monster grows via bot kills
+    // (b) True 60-70% Player Pressure Split (real door-siege time + aggregate engagement share) & absolute >=24s Player engagement floor
     const minSiegeShare = accountLevel === 1 ? 0.53 : 0.55;
     const maxEngShare = accountLevel === 1 ? 0.75 : 0.70;
+    assert.ok(
+      avgPlayerActiveSec >= 24.0,
+      `Lv.${accountLevel}: Monster must average >=24.0s of real active door-siege/chase time on Human Player per match (got ${avgPlayerActiveSec.toFixed(1)}s)`,
+    );
     assert.ok(
       sumPlayerSiegeSec > 0 && aggSiegeShare >= minSiegeShare && aggSiegeShare <= 0.75,
       `Lv.${accountLevel}: Real Player door-siege time share must sit in ${Math.round(minSiegeShare * 100)}-75% window (got ${(aggSiegeShare * 100).toFixed(1)}%, player=${sumPlayerSiegeSec.toFixed(1)}s, bot=${sumBotSiegeSec.toFixed(1)}s)`,

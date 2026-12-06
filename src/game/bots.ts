@@ -1,5 +1,7 @@
 import { Config } from './config';
 import {
+  DIRECTOR_MAX_DETOUR_SEC,
+  DIRECTOR_MIN_DETOUR_SEC,
   DIRECTOR_PATROL_WAYPOINTS,
   HorrorAIDirector,
   type DirectorPatrolWaypoint,
@@ -1714,10 +1716,10 @@ export class BotController implements IActorController {
       if (inRetreatShelter) {
         this.monsterHellStayT += dt;
       }
-      // Strictly capped exit: leave as soon as heal finishes/locks, HP >= 56%, stay cap, or trip cap hits
+      // Strictly capped exit: leave as soon as heal finishes/locks, HP >= 80%, stay cap, or trip cap hits
       if (
         !hellCanHeal ||
-        hpRatio >= 0.56 ||
+        hpRatio >= 0.80 ||
         this.monsterHellStayT >= MONSTER_HELL_RETREAT_MAX_STAY_SEC ||
         this.monsterHellRetreatElapsedT >= MONSTER_HELL_RETREAT_MAX_TOTAL_SEC
       ) {
@@ -1867,16 +1869,51 @@ export class BotController implements IActorController {
 
     // =========================================================================
     // 3. BRAIN 2: APPROXIMATE LOCAL SOUND INVESTIGATION (INVESTIGATE — '?' Yellow)
-    //    Triggered by local gunfire, crate breaks, and Warding Shrines within
-    //    realistic hearing radius (never cross-map!). Moves to offset area.
+    //    Triggered by Black Market Sound Decoys and loud ripples from an exposed
+    //    Human Player outside their room. Ignores ambient AI-bot noise when Monster
+    //    is already assigned to a room OR when Player is safely inside their room
+    //    during BUILD_UP / SUSTAIN_PEAK.
     // =========================================================================
     if (world.noiseRipples && world.noiseRipples.length > 0) {
-      let bestRipple: { x: number; y: number; loudness: number; key: string; isDecoy: boolean } | null = null;
+      let humanPlayerId: string | null = null;
+      for (let i = 0; i < world.survivors.length; i++) {
+        if (world.survivors[i].isPlayer) {
+          humanPlayerId = world.survivors[i].id;
+          break;
+        }
+      }
+      const isBuildUpOrPeak =
+        directive.stage === 'BUILD_UP' || directive.stage === 'SUSTAIN_PEAK';
+
+      let bestRipple: {
+        x: number;
+        y: number;
+        loudness: number;
+        key: string;
+        isDecoy: boolean;
+        isExposedPlayer: boolean;
+      } | null = null;
       let bestScore = -1;
       for (let i = 0; i < world.noiseRipples.length; i++) {
         const rp = world.noiseRipples[i];
         // Ignore nearly-faded ripples
         if (rp.life < rp.maxLife * 0.35) continue;
+
+        const isDecoy = rp.sourceId === 'decoy';
+        const isPlayerRipple = humanPlayerId !== null && rp.sourceId === humanPlayerId;
+        const isExposedPlayer = isPlayerRipple && !directive.playerInOwnRoom;
+
+        // Sheltered Player gunfire from inside their own room should not hijack Monster into 7s offset wanders
+        if (isPlayerRipple && directive.playerInOwnRoom) continue;
+
+        // Ignore ambient AI-bot noise ripples whenever Monster is already assigned to a room
+        // OR when the Player is safely inside their room during BUILD_UP / SUSTAIN_PEAK
+        if (!isDecoy && !isExposedPlayer) {
+          if (this.monsterRoomId !== null || (directive.playerInOwnRoom && isBuildUpOrPeak)) {
+            continue;
+          }
+        }
+
         // Realistic local hearing radius (capped at 350px — zero cross-map omniscience!)
         const hearRadius = Math.min(350, Math.max(175, rp.loudness * 1.08));
         const d = Math.hypot(rp.x - m.x, rp.y - m.y);
@@ -1885,17 +1922,26 @@ export class BotController implements IActorController {
         const rKey = `${Math.round(rp.x / 16)},${Math.round(rp.y / 16)},${Math.round(rp.loudness)}`;
         if (rKey === this.monsterLastHeardRippleKey) continue;
 
-        const isDecoy = rp.sourceId === 'decoy';
-        const score = rp.loudness + (isDecoy ? 80 : 0) - d * 0.45;
+        const score = rp.loudness + (isDecoy ? 80 : isExposedPlayer ? 45 : 0) - d * 0.45;
         if (score > bestScore) {
           bestScore = score;
-          bestRipple = { x: rp.x, y: rp.y, loudness: rp.loudness, key: rKey, isDecoy };
+          bestRipple = {
+            x: rp.x,
+            y: rp.y,
+            loudness: rp.loudness,
+            key: rKey,
+            isDecoy,
+            isExposedPlayer,
+          };
         }
       }
 
       if (bestRipple) {
-        const shouldInvestigate =
-          this.monsterRoomId === null || (bestRipple.isDecoy && this.monsterDoorSiegeT < 2.2);
+        const shouldInvestigate = bestRipple.isDecoy
+          ? this.monsterRoomId === null || this.monsterDoorSiegeT < 2.2
+          : bestRipple.isExposedPlayer
+            ? this.monsterRoomId === null || this.monsterDoorSiegeT <= 0
+            : this.monsterRoomId === null;
         if (shouldInvestigate) {
           const approx = this.computeApproximateSoundSpot(bestRipple.x, bestRipple.y, world.rooms, m);
           this.monsterLastHeardRippleKey = bestRipple.key;
@@ -1940,7 +1986,7 @@ export class BotController implements IActorController {
       this.monsterInvestigateSearching = false;
       this.monsterPath = [];
       this.monsterPatrolWp = selectUnlockedPatrolWp();
-      this.monsterPatrolLegT = 2.8;
+      this.monsterPatrolLegT = directive.playerInOwnRoom ? 0.45 : 2.2;
     }
 
     // =========================================================================
@@ -1974,7 +2020,7 @@ export class BotController implements IActorController {
     };
 
     // Helper: break off current door siege and coordinate with Brain 1
-    const breakOffCurrentRoom = (triggerHiss: boolean, fromTurretRepel: boolean) => {
+    const breakOffCurrentRoom = (triggerHiss: boolean, _fromTurretRepel: boolean) => {
       if (this.monsterRoomId === null) return;
       const prevRoom = world.rooms[this.monsterRoomId];
       const prevOwner = prevRoom ? getRoomOwner(prevRoom) : undefined;
@@ -1983,22 +2029,22 @@ export class BotController implements IActorController {
         dispatch(m.id, { type: 'hiss' });
       }
       this.monsterAvoidRoomId = this.monsterRoomId;
-      this.monsterAvoidT = 9.0;
       if (wasPlayerRoom) {
-        if (fromTurretRepel) {
-          // Earned fortified-door repel lockout aligned with the 8-12s AI detour
-          const baseCd = 10.2 / Math.max(0.92, Math.min(1.12, aggMult));
-          this.monsterPlayerTargetCooldownT = Math.max(9.0, Math.min(12.0, baseCd + this.rng() * 1.4));
-        } else {
-          // Natural peak release aligns cleanly with the capped 8-12s AI detour
-          this.monsterPlayerTargetCooldownT = Math.max(
-            this.monsterPlayerTargetCooldownT,
-            Math.max(9.0, Math.min(12.0, directive.aiDetourRemainingT || 10.0)),
-          );
+        // Align Player-Target Cooldown & room-avoid lockout strictly with the 6-9s AI detour budget
+        const detourRemaining = this.director.notifyPlayerDoorRepelled(world, m);
+        const alignedCd =
+          detourRemaining > 0
+            ? Math.min(DIRECTOR_MAX_DETOUR_SEC, detourRemaining)
+            : DIRECTOR_MIN_DETOUR_SEC;
+        this.monsterAvoidT = alignedCd;
+        this.monsterPlayerTargetCooldownT = alignedCd;
+      } else {
+        this.monsterAvoidT = directive.aiDetourActive
+          ? Math.min(DIRECTOR_MAX_DETOUR_SEC, directive.aiDetourRemainingT)
+          : DIRECTOR_MIN_DETOUR_SEC;
+        if (directive.aiDetourActive) {
+          this.director.notifyDetourRoomFinished();
         }
-        this.director.notifyPlayerDoorRepelled(world, m);
-      } else if (directive.aiDetourActive) {
-        this.director.notifyDetourRoomFinished();
       }
       this.monsterPressuredPlayerRoom = false;
       this.monsterRoomId = null;
@@ -2010,23 +2056,26 @@ export class BotController implements IActorController {
       this.monsterPatrolLegT = directive.aiDetourActive
         ? 0
         : directive.playerInOwnRoom
-          ? 0.8 + this.rng() * 0.7
-          : 2.0 + this.rng() * 1.4;
+          ? 0.3 + this.rng() * 0.3
+          : 1.8 + this.rng() * 1.0;
     };
 
-    // Handle Director 4-stage transition into / out of capped 8-12s AI Survivor Detour
+    // Handle Director 4-stage transition into / out of capped 6-9s AI Survivor Detour
     if (directive.aiDetourActive && !this.monsterWasDetourActive) {
       // Entered PEAK_FADE -> immediately release Player's door and route to AI Survivor room!
       const curRoom = this.monsterRoomId !== null ? world.rooms[this.monsterRoomId] : null;
       const curOwner = curRoom ? getRoomOwner(curRoom) : undefined;
       if (curOwner?.isPlayer || this.monsterPressuredPlayerRoom) {
         this.monsterAvoidRoomId = this.monsterRoomId;
-        this.monsterAvoidT = Math.max(this.monsterAvoidT, directive.aiDetourRemainingT);
-        this.monsterPlayerTargetCooldownT = Math.max(
-          this.monsterPlayerTargetCooldownT,
-          Math.max(9.0, directive.aiDetourRemainingT),
-        );
+        this.monsterAvoidT = directive.aiDetourRemainingT;
+        this.monsterPlayerTargetCooldownT = directive.aiDetourRemainingT;
         this.monsterPressuredPlayerRoom = false;
+      } else {
+        this.monsterAvoidT = Math.min(this.monsterAvoidT, directive.aiDetourRemainingT);
+        this.monsterPlayerTargetCooldownT = Math.min(
+          this.monsterPlayerTargetCooldownT,
+          directive.aiDetourRemainingT,
+        );
       }
       this.monsterPatrolLegT = 0;
       this.monsterRoamPauseT = 0;
@@ -2040,7 +2089,10 @@ export class BotController implements IActorController {
         advanceBiasedPatrolWaypoint();
       }
     } else if (!directive.aiDetourActive && this.monsterWasDetourActive) {
-      // Capped 8-12s AI Survivor detour just finished -> BUILD_UP pulls Monster back toward Player's zone!
+      // Capped 6-9s AI Survivor detour just finished -> immediately clear stale lockouts & return to Player!
+      this.monsterPlayerTargetCooldownT = 0;
+      this.monsterAvoidT = 0;
+      this.monsterAvoidRoomId = null;
       const curRoom = this.monsterRoomId !== null ? world.rooms[this.monsterRoomId] : null;
       const curOwner = curRoom ? getRoomOwner(curRoom) : undefined;
       if (curOwner && !curOwner.isPlayer) {
@@ -2049,14 +2101,14 @@ export class BotController implements IActorController {
         this.monsterPath = [];
       }
       advanceBiasedPatrolWaypoint();
-      // Keep post-detour patrol leg short when Player is inside their room so pressure resumes promptly
+      // Keep post-detour patrol leg ultra-short (0.3-0.6s) when Player is inside their room
       this.monsterPatrolLegT = directive.playerInOwnRoom
-        ? 0.8 + this.rng() * 0.7
-        : 2.2 + this.rng() * 1.2;
+        ? 0.3 + this.rng() * 0.3
+        : 1.8 + this.rng() * 1.0;
     }
     this.monsterWasDetourActive = directive.aiDetourActive;
 
-    // Active PEAK_FADE / BREATHER: strictly honor capped 8-12s AI Survivor detour
+    // Active PEAK_FADE / BREATHER: strictly honor capped 6-9s AI Survivor detour
     if (directive.aiDetourActive) {
       // Never linger on Player's room during relief detour
       if (this.monsterRoomId !== null) {
@@ -2095,7 +2147,7 @@ export class BotController implements IActorController {
     }
 
     if (slow) {
-      // Check turret-repel (>24% max HP lost at this door) OR siege window timeout
+      // Check turret-repel (>38% max HP lost after >=4.5s active commitment) OR siege window timeout
       const curRoom = this.monsterRoomId !== null ? world.rooms[this.monsterRoomId] : null;
       const curOwner = curRoom ? getRoomOwner(curRoom) : undefined;
       const isAiRoom = Boolean(curOwner && !curOwner.isPlayer);
@@ -2109,10 +2161,10 @@ export class BotController implements IActorController {
         ? Math.max(5.5, directive.aiDetourRemainingT + 0.5)
         : isAiRoom
           ? 8.0
-          : 7.5 + aggMult * 1.4;
+          : Math.max(9.5, 8.6 + aggMult * 1.4);
       const repelledByTurrets =
         this.monsterRoomId !== null &&
-        this.monsterDoorSiegeT > 0 &&
+        this.monsterDoorSiegeT >= 4.5 &&
         shouldRetargetDoor(this.monsterEngagedHp, m.hp, m.maxHp);
 
       if (
@@ -2237,8 +2289,8 @@ export class BotController implements IActorController {
           this.monsterPressuredPlayerRoom = false;
           advanceBiasedPatrolWaypoint();
           this.monsterPatrolLegT = directive.playerInOwnRoom
-            ? 0.8 + this.rng() * 0.7
-            : 2.4 + this.rng() * 1.2;
+            ? 0.3 + this.rng() * 0.3
+            : 1.8 + this.rng() * 1.0;
           emitAwareness(false);
           return;
         } else if (bestAiRoom) {
@@ -2317,7 +2369,7 @@ export class BotController implements IActorController {
                 break;
               }
             }
-            if (hasTurret && (isAiDoor || aggMult >= 0.85)) {
+            if (hasTurret) {
               dispatch(m.id, { type: 'useSkill', skill: 'roar' });
             }
           }

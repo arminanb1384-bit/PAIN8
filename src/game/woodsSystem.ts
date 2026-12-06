@@ -86,6 +86,36 @@ export interface ZombieChasePathEntry {
   cd: number;
 }
 
+interface StalkerPursuitMemory {
+  lastSeenX: number;
+  lastSeenY: number;
+  memoryT: number;
+  searchPauseT: number;
+  searchPhase: number;
+  targetId: string;
+}
+
+interface BruteInvestigateState {
+  inspectT: number;
+  arrived: boolean;
+  stuckT: number;
+  scanPhase: number;
+}
+
+const STALKER_PURSUIT_MEMORY_SEC = 2.8;
+const STALKER_SEARCH_PAUSE_SEC = 0.75;
+const BRUTE_INVESTIGATE_PAUSE_SEC = 0.85;
+
+const stalkerPursuitMemories = new WeakMap<WoodlandZombie, StalkerPursuitMemory>();
+const bruteInvestigateStates = new WeakMap<WoodlandZombie, BruteInvestigateState>();
+
+function wrapZombieAngle(a: number): number {
+  let out = a;
+  while (out > Math.PI) out -= Math.PI * 2;
+  while (out < -Math.PI) out += Math.PI * 2;
+  return out;
+}
+
 export const ZOMBIE_WINDUP_DUR = 0.44;
 export const ZOMBIE_STRIKE_DUR = 0.16;
 export const ZOMBIE_RECOVER_DUR = 0.28;
@@ -1457,17 +1487,12 @@ export function updateWoods(ctx: WoodsSystemContext, dt: number): void {
     }
   }
 
-  const wrapZombieAngle = (a: number): number => {
-    let out = a;
-    while (out > Math.PI) out -= Math.PI * 2;
-    while (out < -Math.PI) out += Math.PI * 2;
-    return out;
-  };
-
   for (let i = 0; i < ctx.zombies.length; i++) {
     const z = ctx.zombies[i];
     if (!z.alive) {
       ctx.zombieChasePaths.delete(z.id);
+      stalkerPursuitMemories.delete(z);
+      bruteInvestigateStates.delete(z);
       continue;
     }
     if (z.hitT > 0) z.hitT = Math.max(0, z.hitT - dt);
@@ -1490,6 +1515,8 @@ export function updateWoods(ctx: WoodsSystemContext, dt: number): void {
       z.atkPhase = 'idle';
       z.atkPhaseT = 0;
       z.ambushActive = false;
+      stalkerPursuitMemories.delete(z);
+      bruteInvestigateStates.delete(z);
       continue;
     }
 
@@ -1551,6 +1578,7 @@ export function updateWoods(ctx: WoodsSystemContext, dt: number): void {
       z.noiseTargetY = undefined;
 
       const sightRange = z.sightRange ?? Config.ZOMBIE_ARCHETYPES.stalker.sightRange;
+      const effectiveSightRange = z.ambushActive ? sightRange * 1.18 : sightRange;
       const baseHalfAng = z.visionHalfAngle ?? Config.ZOMBIE_ARCHETYPES.stalker.visionHalfAngle;
       const coneHalfAng = z.ambushActive ? Math.min(1.05, baseHalfAng * 1.32) : baseHalfAng;
       const bodyBump = Config.ZOMBIE_ARCHETYPES.stalker.bodyBumpRange;
@@ -1558,7 +1586,7 @@ export function updateWoods(ctx: WoodsSystemContext, dt: number): void {
 
       let target: Survivor | null = null;
       let targetIdx = -1;
-      let bestDist = sightRange;
+      let bestDist = effectiveSightRange;
 
       for (let si = 0; si < survCount; si++) {
         const s = ctx.survivors[si];
@@ -1597,6 +1625,14 @@ export function updateWoods(ctx: WoodsSystemContext, dt: number): void {
           survAggroCounts[targetIdx]++;
         }
         z.ambushActive = true;
+        stalkerPursuitMemories.set(z, {
+          lastSeenX: target.x,
+          lastSeenY: target.y,
+          memoryT: STALKER_PURSUIT_MEMORY_SEC,
+          searchPauseT: STALKER_SEARCH_PAUSE_SEC,
+          searchPhase: 0,
+          targetId: target.id,
+        });
         const dx = target.x - z.x;
         const dy = target.y - z.y;
         const d = Math.max(0.001, Math.hypot(dx, dy));
@@ -1616,28 +1652,63 @@ export function updateWoods(ctx: WoodsSystemContext, dt: number): void {
           z.walkPhase += dt * 11.2;
         }
       } else {
-        z.ambushActive = false;
-        // Calm return to home clearing + gentle sweeping sight cone scan so players can flank it!
-        const hdx = z.homeX - z.x;
-        const hdy = z.homeY - z.y;
-        const hd = Math.hypot(hdx, hdy);
-        if (hd > 14) {
-          if (isPointInMansion(z.x, z.y)) {
-            moveZombieTowardPoint(ctx, z, z.homeX, z.homeY, z.speed * 0.54 * slowMult, dt, true);
+        const mem = stalkerPursuitMemories.get(z);
+        if (mem && mem.memoryT > 0) {
+          z.ambushActive = true;
+          mem.memoryT = Math.max(0, mem.memoryT - dt);
+          const ldx = mem.lastSeenX - z.x;
+          const ldy = mem.lastSeenY - z.y;
+          const ld = Math.hypot(ldx, ldy);
+          if (ld > 20) {
+            moveZombieTowardPoint(
+              ctx,
+              z,
+              mem.lastSeenX,
+              mem.lastSeenY,
+              stalkerSprintSpd * 0.92 * slowMult,
+              dt,
+              true,
+            );
+            z.walkPhase += dt * 10.0;
           } else {
-            const step = z.speed * 0.54 * slowMult * dt;
-            ctx.nav.moveWithCollision(z, (hdx / hd) * step, (hdy / hd) * step, ctx.rooms, false);
-            keepOutsideMansion();
-            if (Math.abs(hdx) > 1) z.facing = hdx > 0 ? 1 : -1;
-            z.aimAngle = Math.atan2(hdy, hdx);
+            mem.searchPauseT -= dt;
+            mem.searchPhase += dt * 4.2;
+            z.aimAngle = wrapZombieAngle((z.aimAngle ?? 0) + Math.cos(mem.searchPhase) * dt * 2.2);
+            z.facing = Math.cos(z.aimAngle) >= 0 ? 1 : -1;
+            if (mem.searchPauseT <= 0) {
+              mem.memoryT = 0;
+            }
           }
-          z.walkPhase += dt * 4.4;
+          if (mem.memoryT <= 0) {
+            stalkerPursuitMemories.delete(z);
+            z.ambushActive = false;
+            ctx.zombieChasePaths.delete(z.id);
+          }
         } else {
-          ctx.zombieChasePaths.delete(z.id);
-          z.patrolSweepPhase = (z.patrolSweepPhase ?? 0) + dt * 0.85;
-          const baseAng = z.homeX < 0 ? 0 : z.homeX > Config.WORLD_W ? Math.PI : Math.PI * 0.5;
-          z.aimAngle = wrapZombieAngle(baseAng + Math.sin(z.patrolSweepPhase) * 1.15);
-          z.facing = Math.cos(z.aimAngle) >= 0 ? 1 : -1;
+          stalkerPursuitMemories.delete(z);
+          z.ambushActive = false;
+          // Calm return to home clearing + gentle sweeping sight cone scan so players can flank it!
+          const hdx = z.homeX - z.x;
+          const hdy = z.homeY - z.y;
+          const hd = Math.hypot(hdx, hdy);
+          if (hd > 14) {
+            if (isPointInMansion(z.x, z.y)) {
+              moveZombieTowardPoint(ctx, z, z.homeX, z.homeY, z.speed * 0.54 * slowMult, dt, true);
+            } else {
+              const step = z.speed * 0.54 * slowMult * dt;
+              ctx.nav.moveWithCollision(z, (hdx / hd) * step, (hdy / hd) * step, ctx.rooms, false);
+              keepOutsideMansion();
+              if (Math.abs(hdx) > 1) z.facing = hdx > 0 ? 1 : -1;
+              z.aimAngle = Math.atan2(hdy, hdx);
+            }
+            z.walkPhase += dt * 4.4;
+          } else {
+            ctx.zombieChasePaths.delete(z.id);
+            z.patrolSweepPhase = (z.patrolSweepPhase ?? 0) + dt * 0.85;
+            const baseAng = z.homeX < 0 ? 0 : z.homeX > Config.WORLD_W ? Math.PI : Math.PI * 0.5;
+            z.aimAngle = wrapZombieAngle(baseAng + Math.sin(z.patrolSweepPhase) * 1.15);
+            z.facing = Math.cos(z.aimAngle) >= 0 ? 1 : -1;
+          }
         }
       }
     } else {
@@ -1691,10 +1762,27 @@ export function updateWoods(ctx: WoodsSystemContext, dt: number): void {
             if (!wasEngaged && nearestSurvIdx >= 0) {
               survAggroCounts[nearestSurvIdx]++;
             }
-            z.aggroNoiseT = 5.4;
+            const prevDist =
+              z.noiseTargetX !== undefined && z.noiseTargetY !== undefined
+                ? Math.hypot(heardRp.x - z.noiseTargetX, heardRp.y - z.noiseTargetY)
+                : Infinity;
+            const distToNoise = Math.hypot(heardRp.x - z.x, heardRp.y - z.y);
+            const estTravelSec = distToNoise / Math.max(35, z.speed * 0.85);
+            z.aggroNoiseT = Math.max(
+              z.aggroNoiseT ?? 0,
+              Math.max(6.0, Math.min(11.5, estTravelSec + 2.4)),
+            );
             z.noiseTargetX = heardRp.x;
             z.noiseTargetY = heardRp.y;
             z.heardRippleT = 1.25;
+            if (!wasEngaged || prevDist > 18 || !bruteInvestigateStates.has(z)) {
+              bruteInvestigateStates.set(z, {
+                inspectT: BRUTE_INVESTIGATE_PAUSE_SEC,
+                arrived: false,
+                stuckT: 0,
+                scanPhase: 0,
+              });
+            }
           }
         }
       }
@@ -1733,18 +1821,56 @@ export function updateWoods(ctx: WoodsSystemContext, dt: number): void {
             ctx.audio.play('clubWindup', 0.92);
           }
         } else {
+          let bState = bruteInvestigateStates.get(z);
+          if (!bState) {
+            bState = {
+              inspectT: BRUTE_INVESTIGATE_PAUSE_SEC,
+              arrived: false,
+              stuckT: 0,
+              scanPhase: 0,
+            };
+            bruteInvestigateStates.set(z, bState);
+          }
           const ndx = z.noiseTargetX! - z.x;
           const ndy = z.noiseTargetY! - z.y;
           const nd = Math.hypot(ndx, ndy);
-          if (nd > 18) {
+          if (!bState.arrived && nd > 20) {
             const lumberSpd = z.speed * 0.88 * slowMult;
+            const prevX = z.x;
+            const prevY = z.y;
             moveZombieTowardPoint(ctx, z, z.noiseTargetX!, z.noiseTargetY!, lumberSpd, dt, true);
             z.walkPhase += dt * 5.2;
+            const moved = Math.hypot(z.x - prevX, z.y - prevY);
+            if (moved < Math.max(4, lumberSpd * 0.18) * dt) {
+              bState.stuckT += dt;
+              if (bState.stuckT >= 1.35) {
+                bState.arrived = true;
+              }
+            } else {
+              bState.stuckT = Math.max(0, bState.stuckT - dt * 0.5);
+              if ((z.aggroNoiseT ?? 0) < 0.45 && nd < 110) {
+                z.aggroNoiseT = 1.1;
+              }
+            }
           } else {
-            z.aggroNoiseT = 0;
+            bState.arrived = true;
+            bState.inspectT -= dt;
+            bState.scanPhase += dt * 2.6;
+            z.aimAngle = wrapZombieAngle((z.aimAngle ?? 0) + Math.cos(bState.scanPhase) * dt * 1.1);
+            z.facing = Math.cos(z.aimAngle) >= 0 ? 1 : -1;
+            if (bState.inspectT > 0) {
+              z.aggroNoiseT = Math.max(z.aggroNoiseT ?? 0, bState.inspectT + 0.05);
+            } else {
+              z.aggroNoiseT = 0;
+              z.noiseTargetX = undefined;
+              z.noiseTargetY = undefined;
+              bruteInvestigateStates.delete(z);
+              ctx.zombieChasePaths.delete(z.id);
+            }
           }
         }
       } else {
+        bruteInvestigateStates.delete(z);
         // Completely blind idle state: lumbers calmly back to home clearing, ignoring silent passersby
         const hdx = z.homeX - z.x;
         const hdy = z.homeY - z.y;
@@ -2144,6 +2270,7 @@ export function updateRaidZombie(
 
     const wasChasing = Boolean(z.ambushActive);
     const sightRange = z.sightRange ?? Config.ZOMBIE_ARCHETYPES.stalker.sightRange;
+    const effectiveSightRange = wasChasing ? sightRange * 1.18 : sightRange;
     const baseHalfAng = z.visionHalfAngle ?? Config.ZOMBIE_ARCHETYPES.stalker.visionHalfAngle;
     const coneHalfAng = wasChasing ? Math.min(1.05, baseHalfAng * 1.32) : baseHalfAng;
     const bodyBump = Config.ZOMBIE_ARCHETYPES.stalker.bodyBumpRange;
@@ -2151,7 +2278,7 @@ export function updateRaidZombie(
 
     let spottedTarget: Survivor | null = null;
     let spottedIdx = -1;
-    let bestDist = sightRange;
+    let bestDist = effectiveSightRange;
 
     for (let si = 0; si < ctx.survivors.length; si++) {
       const s = ctx.survivors[si];
@@ -2165,10 +2292,8 @@ export function updateRaidZombie(
       if (!wasChasing && survAggroCounts[si] >= Config.WOODS_MAX_SIMULTANEOUS_AGGRO) {
         continue;
       }
-      let angDiff = Math.atan2(dy, dx) - heading;
-      while (angDiff > Math.PI) angDiff -= Math.PI * 2;
-      while (angDiff < -Math.PI) angDiff += Math.PI * 2;
-      if (Math.abs(angDiff) > coneHalfAng && d > bodyBump) continue;
+      const angDiff = Math.abs(wrapZombieAngle(Math.atan2(dy, dx) - heading));
+      if (angDiff > coneHalfAng && d > bodyBump) continue;
       if (!ctx.nav.hasLineOfSight(z.x, z.y, s.x, s.y, ctx.rooms)) continue;
 
       bestDist = d;
@@ -2176,17 +2301,26 @@ export function updateRaidZombie(
       spottedIdx = si;
     }
 
+    const chaseSpd =
+      Math.max(
+        z.speed,
+        Math.round(Config.ZOMBIE_ARCHETYPES.stalker.sprintSpd * ctx.zombieScaling.spdMult),
+      ) * slowMult;
+
     if (spottedTarget) {
       if (!wasChasing && spottedIdx >= 0) {
         survAggroCounts[spottedIdx]++;
       }
       z.ambushActive = true;
       raid.attackingDoor = false;
-      const chaseSpd =
-        Math.max(
-          z.speed,
-          Math.round(Config.ZOMBIE_ARCHETYPES.stalker.sprintSpd * ctx.zombieScaling.spdMult),
-        ) * slowMult;
+      stalkerPursuitMemories.set(z, {
+        lastSeenX: spottedTarget.x,
+        lastSeenY: spottedTarget.y,
+        memoryT: STALKER_PURSUIT_MEMORY_SEC,
+        searchPauseT: STALKER_SEARCH_PAUSE_SEC,
+        searchPhase: 0,
+        targetId: spottedTarget.id,
+      });
       moveZombieTowardPoint(ctx, z, spottedTarget.x, spottedTarget.y, chaseSpd, dt, true);
       z.walkPhase += dt * 11.2;
       raid.repathCd = Math.min(raid.repathCd, 0.25);
@@ -2194,7 +2328,35 @@ export function updateRaidZombie(
       return;
     }
 
-    if (wasChasing) {
+    const mem = stalkerPursuitMemories.get(z);
+    if (mem && mem.memoryT > 0) {
+      z.ambushActive = true;
+      raid.attackingDoor = false;
+      mem.memoryT = Math.max(0, mem.memoryT - dt);
+      const ldx = mem.lastSeenX - z.x;
+      const ldy = mem.lastSeenY - z.y;
+      const ld = Math.hypot(ldx, ldy);
+      if (ld > 20) {
+        moveZombieTowardPoint(ctx, z, mem.lastSeenX, mem.lastSeenY, chaseSpd * 0.92, dt, true);
+        z.walkPhase += dt * 10.0;
+        raid.repathCd = Math.min(raid.repathCd, 0.25);
+        raid.pathIdx = raid.path.length;
+        return;
+      }
+      mem.searchPauseT -= dt;
+      mem.searchPhase += dt * 4.2;
+      z.aimAngle = wrapZombieAngle((z.aimAngle ?? 0) + Math.cos(mem.searchPhase) * dt * 2.2);
+      z.facing = Math.cos(z.aimAngle) >= 0 ? 1 : -1;
+      if (mem.searchPauseT > 0 && mem.memoryT > 0) {
+        return;
+      }
+      stalkerPursuitMemories.delete(z);
+      z.ambushActive = false;
+      ctx.zombieChasePaths.delete(z.id);
+      raid.repathCd = 0;
+      raid.pathIdx = raid.path.length;
+    } else if (wasChasing) {
+      stalkerPursuitMemories.delete(z);
       z.ambushActive = false;
       ctx.zombieChasePaths.delete(z.id);
       raid.repathCd = 0;
@@ -2264,10 +2426,27 @@ export function updateRaidZombie(
           if (!wasListening && nearestSurvIdx >= 0) {
             survAggroCounts[nearestSurvIdx]++;
           }
-          z.aggroNoiseT = 5.4;
+          const prevDist =
+            z.noiseTargetX !== undefined && z.noiseTargetY !== undefined
+              ? Math.hypot(heardRp.x - z.noiseTargetX, heardRp.y - z.noiseTargetY)
+              : Infinity;
+          const distToNoise = Math.hypot(heardRp.x - z.x, heardRp.y - z.y);
+          const estTravelSec = distToNoise / Math.max(35, z.speed * 0.88);
+          z.aggroNoiseT = Math.max(
+            z.aggroNoiseT ?? 0,
+            Math.max(6.0, Math.min(11.5, estTravelSec + 2.4)),
+          );
           z.noiseTargetX = heardRp.x;
           z.noiseTargetY = heardRp.y;
           z.heardRippleT = 1.25;
+          if (!wasListening || prevDist > 18 || !bruteInvestigateStates.has(z)) {
+            bruteInvestigateStates.set(z, {
+              inspectT: BRUTE_INVESTIGATE_PAUSE_SEC,
+              arrived: false,
+              stuckT: 0,
+              scanPhase: 0,
+            });
+          }
         }
       }
     }
@@ -2278,21 +2457,59 @@ export function updateRaidZombie(
       z.noiseTargetY !== undefined;
 
     if (hasNoiseLead) {
+      let bState = bruteInvestigateStates.get(z);
+      if (!bState) {
+        bState = {
+          inspectT: BRUTE_INVESTIGATE_PAUSE_SEC,
+          arrived: false,
+          stuckT: 0,
+          scanPhase: 0,
+        };
+        bruteInvestigateStates.set(z, bState);
+      }
       const ndx = z.noiseTargetX! - z.x;
       const ndy = z.noiseTargetY! - z.y;
       const nd = Math.hypot(ndx, ndy);
-      if (nd > 18) {
+      if (!bState.arrived && nd > 20) {
         const lumberSpd = z.speed * 0.92 * slowMult;
+        const prevX = z.x;
+        const prevY = z.y;
         moveZombieTowardPoint(ctx, z, z.noiseTargetX!, z.noiseTargetY!, lumberSpd, dt, true);
         z.walkPhase += dt * 5.6;
+        const moved = Math.hypot(z.x - prevX, z.y - prevY);
+        if (moved < Math.max(4, lumberSpd * 0.18) * dt) {
+          bState.stuckT += dt;
+          if (bState.stuckT >= 1.35) {
+            bState.arrived = true;
+          }
+        } else {
+          bState.stuckT = Math.max(0, bState.stuckT - dt * 0.5);
+          if ((z.aggroNoiseT ?? 0) < 0.45 && nd < 110) {
+            z.aggroNoiseT = 1.1;
+          }
+        }
         raid.repathCd = Math.min(raid.repathCd, 0.25);
         raid.pathIdx = raid.path.length;
         return;
       }
+      bState.arrived = true;
+      bState.inspectT -= dt;
+      bState.scanPhase += dt * 2.6;
+      z.aimAngle = wrapZombieAngle((z.aimAngle ?? 0) + Math.cos(bState.scanPhase) * dt * 1.1);
+      z.facing = Math.cos(z.aimAngle) >= 0 ? 1 : -1;
+      if (bState.inspectT > 0) {
+        z.aggroNoiseT = Math.max(z.aggroNoiseT ?? 0, bState.inspectT + 0.05);
+        return;
+      }
       z.aggroNoiseT = 0;
+      z.noiseTargetX = undefined;
+      z.noiseTargetY = undefined;
+      bruteInvestigateStates.delete(z);
       ctx.zombieChasePaths.delete(z.id);
       raid.repathCd = 0;
       raid.pathIdx = raid.path.length;
+    } else {
+      bruteInvestigateStates.delete(z);
     }
   }
 

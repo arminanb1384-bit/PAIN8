@@ -111,7 +111,10 @@ test('Two-Brain Architecture: Brain 1 biases patrol waypoints toward Player regi
   );
 });
 
-test('Menace Gauge & 4-Stage Sawtooth Pacing: BUILD_UP -> SUSTAIN_PEAK -> PEAK_FADE -> BREATHER -> BUILD_UP with strictly capped 8-12s AI detour', () => {
+test('Menace Gauge & 4-Stage Sawtooth Pacing: BUILD_UP -> SUSTAIN_PEAK -> PEAK_FADE -> BREATHER -> BUILD_UP with strictly capped 6-9s AI detour and no fake proximity peaks', () => {
+  assert.equal(DIRECTOR_MIN_DETOUR_SEC, 6.0);
+  assert.equal(DIRECTOR_MAX_DETOUR_SEC, 9.0);
+
   const director = new HorrorAIDirector(makeDeterministicRng(7));
   const nav = new GridNav();
   const engine = new GameEngine(new NullAudio(), nav);
@@ -123,19 +126,25 @@ test('Menace Gauge & 4-Stage Sawtooth Pacing: BUILD_UP -> SUSTAIN_PEAK -> PEAK_F
   m.x = pRoom.door.outX;
   m.y = pRoom.door.outY;
 
-  // Stage 1: Starts in BUILD_UP during NIGHT
-  director.update(0.1, engine, m, {
-    monsterAwareness: 'PATROL',
-    monsterChaseTargetId: null,
-    monsterSiegeRoomId: null,
-    monsterSiegeActive: false,
-    monsterRetreating: false,
-    playerTargetCooldownT: 0,
-  });
-  assert.equal(director.getDirective().stage, 'BUILD_UP');
+  // Stage 1: Starts in BUILD_UP during NIGHT; passive hallway proximity walk-bys must NEVER trigger fake SUSTAIN_PEAK!
+  for (let i = 0; i < 80; i++) {
+    director.update(0.1, engine, m, {
+      monsterAwareness: 'PATROL',
+      monsterChaseTargetId: null,
+      monsterSiegeRoomId: null,
+      monsterSiegeActive: false,
+      monsterRetreating: false,
+      playerTargetCooldownT: 0,
+    });
+  }
+  assert.equal(
+    director.getDirective().stage,
+    'BUILD_UP',
+    'Passive hallway proximity walk-bys must NEVER falsely trigger SUSTAIN_PEAK without real chase or door siege',
+  );
   const initialMenace = director.getDirective().menace;
 
-  // Stage 1 -> Stage 2 (SUSTAIN_PEAK): Menace rises sharply under Player door siege & door damage
+  // Stage 1 -> Stage 2 (SUSTAIN_PEAK): Actual door siege enters SUSTAIN_PEAK and sustains >= 6.0s of active pressure
   for (let i = 0; i < 40; i++) {
     if (i % 10 === 0) {
       pRoom.doorHp = Math.max(100, pRoom.doorHp - 40);
@@ -156,9 +165,11 @@ test('Menace Gauge & 4-Stage Sawtooth Pacing: BUILD_UP -> SUSTAIN_PEAK -> PEAK_F
   assert.equal(director.getDirective().stage, 'SUSTAIN_PEAK');
   assert.equal(director.getDirective().surge, true);
 
-  // Stage 2 -> Stage 3 (PEAK_FADE): Push menace to saturation / peak completion
+  // Stage 2 -> Stage 3 (PEAK_FADE): Push active pressure to completion (6.0-8.0s total active pressure)
   let enteredFade = false;
+  let extraChaseSec = 0;
   for (let i = 0; i < 120; i++) {
+    extraChaseSec += 0.1;
     if (i % 8 === 0) {
       player.hp = Math.max(45, player.hp - 6);
     }
@@ -175,7 +186,12 @@ test('Menace Gauge & 4-Stage Sawtooth Pacing: BUILD_UP -> SUSTAIN_PEAK -> PEAK_F
       break;
     }
   }
+  const totalActivePeakSec = 3.9 + extraChaseSec;
   assert.equal(enteredFade, true, 'SUSTAIN_PEAK must transition into PEAK_FADE once pressure peaks');
+  assert.ok(
+    totalActivePeakSec >= 5.9 && totalActivePeakSec <= 8.2,
+    `SUSTAIN_PEAK active pressure should span 6.0-8.0s (got ${totalActivePeakSec.toFixed(2)}s)`,
+  );
   assert.equal(director.getDirective().aiDetourActive, true);
   assert.notEqual(
     director.getDirective().detourRoomId,
@@ -187,7 +203,7 @@ test('Menace Gauge & 4-Stage Sawtooth Pacing: BUILD_UP -> SUSTAIN_PEAK -> PEAK_F
     'PEAK_FADE should assign an alive AI Survivor room to harass during detour',
   );
 
-  // Stage 3 -> Stage 4 (BREATHER) -> Stage 1 (BUILD_UP): Measure exact total detour duration (must be 8-12s!)
+  // Stage 3 -> Stage 4 (BREATHER) -> Stage 1 (BUILD_UP): Measure exact total detour duration (must be 6-9s!)
   let sawBreather = false;
   let returnedToBuildUp = false;
   let detourDurationSec = 0;
@@ -220,7 +236,7 @@ test('Menace Gauge & 4-Stage Sawtooth Pacing: BUILD_UP -> SUSTAIN_PEAK -> PEAK_F
   assert.ok(
     detourDurationSec >= DIRECTOR_MIN_DETOUR_SEC - 0.15 &&
       detourDurationSec <= DIRECTOR_MAX_DETOUR_SEC + 0.15,
-    `Total AI Survivor detour (PEAK_FADE + BREATHER) must be capped within 8-12s (got ${detourDurationSec.toFixed(2)}s)`,
+    `Total AI Survivor detour (PEAK_FADE + BREATHER) must be capped within 6-9s (got ${detourDurationSec.toFixed(2)}s)`,
   );
   assert.ok(
     director.getDirective().menace < menaceAtFadeStart - 30,

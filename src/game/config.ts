@@ -115,34 +115,34 @@ export const Config = {
 
   START_CASH: 45,
   BEDS: [
-    { inc: 4, cost: 0 },
-    { inc: 6, cost: 25 },
-    { inc: 10, cost: 60 },
-    { inc: 15, cost: 130 },
-    { inc: 22, cost: 260 },
-    { inc: 32, cost: 500 },
+    { inc: 3, cost: 0 },
+    { inc: 5, cost: 35 },
+    { inc: 8, cost: 85 },
+    { inc: 12, cost: 175 },
+    { inc: 18, cost: 320 },
+    { inc: 26, cost: 560 },
   ],
   DOORS: [
     { hp: 220, cost: 0, emeraldCost: 0, name: 'Wooden Door' },
-    { hp: 420, cost: 20, emeraldCost: 0, name: 'Iron-Bound Door' },
-    { hp: 720, cost: 50, emeraldCost: 0, name: 'Steel Door' },
-    { hp: 1150, cost: 110, emeraldCost: 0, name: 'Blast Vault' },
-    { hp: 1650, cost: 220, emeraldCost: 1, name: 'Cyber Vault' },
-    { hp: 2350, cost: 420, emeraldCost: 2, name: 'Omega Vault' },
+    { hp: 380, cost: 35, emeraldCost: 0, name: 'Iron-Bound Door' },
+    { hp: 620, cost: 85, emeraldCost: 0, name: 'Steel Door' },
+    { hp: 960, cost: 175, emeraldCost: 0, name: 'Blast Vault' },
+    { hp: 1450, cost: 320, emeraldCost: 1, name: 'Cyber Vault' },
+    { hp: 2100, cost: 540, emeraldCost: 2, name: 'Omega Vault' },
   ],
   PRINTERS: [
-    { inc: 3, cost: 35, emeraldCost: 0, name: 'Money Printer' },
-    { inc: 7, cost: 50, emeraldCost: 0, name: 'Fast Printer' },
-    { inc: 14, cost: 95, emeraldCost: 0, name: 'Turbo Press' },
-    { inc: 26, cost: 190, emeraldCost: 1, name: 'Gold Mint' },
-    { inc: 45, cost: 360, emeraldCost: 2, name: 'Mega Mint' },
+    { inc: 2, cost: 45, emeraldCost: 0, name: 'Money Printer' },
+    { inc: 4, cost: 75, emeraldCost: 0, name: 'Fast Printer' },
+    { inc: 8, cost: 145, emeraldCost: 0, name: 'Turbo Press' },
+    { inc: 15, cost: 260, emeraldCost: 1, name: 'Gold Mint' },
+    { inc: 26, cost: 460, emeraldCost: 2, name: 'Mega Mint' },
   ],
   TURRETS: [
-    { dps: 14, cd: 0.42, rng: 250, cost: 45, emeraldCost: 0, name: 'Auto Turret', laser: false },
-    { dps: 22, cd: 0.36, rng: 270, cost: 65, emeraldCost: 0, name: 'Heavy Turret', laser: false },
-    { dps: 35, cd: 0.3, rng: 290, cost: 125, emeraldCost: 0, name: 'Twin Laser', laser: true },
-    { dps: 52, cd: 0.26, rng: 310, cost: 240, emeraldCost: 1, name: 'Plasma Twin', laser: true },
-    { dps: 78, cd: 0.22, rng: 330, cost: 450, emeraldCost: 2, name: 'Omega Laser', laser: true },
+    { dps: 11, cd: 0.45, rng: 245, cost: 55, emeraldCost: 0, name: 'Auto Turret', laser: false },
+    { dps: 17, cd: 0.38, rng: 265, cost: 95, emeraldCost: 0, name: 'Heavy Turret', laser: false },
+    { dps: 25, cd: 0.32, rng: 285, cost: 175, emeraldCost: 0, name: 'Twin Laser', laser: true },
+    { dps: 38, cd: 0.27, rng: 305, cost: 290, emeraldCost: 1, name: 'Plasma Twin', laser: true },
+    { dps: 58, cd: 0.23, rng: 325, cost: 490, emeraldCost: 2, name: 'Omega Laser', laser: true },
   ],
   FROST_COILS: [
     { slow: 0.35, dur: 2.5, dps: 4, cd: 0.72, rng: 255, cost: 65, emeraldCost: 0, name: 'Frost Coil' },
@@ -171,11 +171,11 @@ export const Config = {
     { dmg: 76, cost: 300, emeraldCost: 2 },
   ],
   MONSTERS: [
-    { hp: 520, dmg: 20, atkCd: 1.18, spd: 136, xp: 160 },
-    { hp: 880, dmg: 34, atkCd: 1.06, spd: 144, xp: 240 },
-    { hp: 1380, dmg: 52, atkCd: 0.96, spd: 152, xp: 300 },
-    { hp: 2000, dmg: 75, atkCd: 0.88, spd: 160, xp: 420 },
-    { hp: 2750, dmg: 102, atkCd: 0.82, spd: 168, xp: 9999 },
+    { hp: 780, dmg: 30, atkCd: 1.12, spd: 138, xp: 150 },
+    { hp: 1220, dmg: 48, atkCd: 1.02, spd: 146, xp: 230 },
+    { hp: 1760, dmg: 70, atkCd: 0.94, spd: 154, xp: 310 },
+    { hp: 2380, dmg: 96, atkCd: 0.86, spd: 162, xp: 430 },
+    { hp: 3100, dmg: 126, atkCd: 0.80, spd: 170, xp: 9999 },
   ],
   MONSTER_DOOR_XP: 8, // Measured XP per door hit
   MONSTER_NIGHT_PASSIVE_XP_PER_SEC: 2.2, // Capped NIGHT Threat XP -> ~Lv.3-4 late game at Account Lv.1
@@ -189,7 +189,7 @@ export const Config = {
   MONSTER_EVOLVE_HEAL_PCT: 0.18, // +18% max HP flat bonus on level-up (never full-heal)
   MONSTER_HUNTER_SPEED_MULT: 1.26, // +26% chase speed when actively chasing a spotted survivor in vision cone
   MONSTER_RETREAT_HP_PCT: 0.26, // Drop below ~26% HP triggers Wounded Escape toward bottom Hell Zone (unreachable via bot damage alone)
-  MONSTER_RETARGET_DMG_PCT: 0.24, // Losing >24% max HP at one door triggers break-off & Player-Target Cooldown
+  MONSTER_RETARGET_DMG_PCT: 0.38, // Losing >38% max HP at one door (after min siege commitment) triggers break-off & Player-Target Cooldown
   DRAWER_INPUT_GUARD_MS: 280, // Mobile ghost-click guard after opening room build/action drawer
   EMERGENCY_REPAIR_CD: 10,
   EMERGENCY_REPAIR_DUR: 1.2,
@@ -253,19 +253,19 @@ export function computeAccountLevelMonsterScaling(rawAccountLevel: number): Acco
   let siegeArmorDr: number;
 
   if (lv <= 4) {
-    // Lv.1..4: t in [0, 1] -> ~354 HP at Lv.1, ~447 HP at Lv.4 (base 520)
+    // Lv.1..4: t in [0, 1] -> ~655 HP at Lv.1, ~749 HP at Lv.4 (base 780)
     const t = (lv - 1) / 3;
-    hpMult = 0.68 + t * 0.18; // 0.68 -> 0.86
-    dmgMult = 0.78 + t * 0.1; // 0.78 -> 0.88
-    aggressionMult = 0.84 + t * 0.08; // 0.84 -> 0.92
+    hpMult = 0.84 + t * 0.12; // 0.84 -> 0.96
+    dmgMult = 0.88 + t * 0.08; // 0.88 -> 0.96
+    aggressionMult = 0.9 + t * 0.06; // 0.90 -> 0.96
     turretDamageTakenMult = 1.0; // Zero hidden turret DR wall for early accounts
     siegeArmorDr = 0;
   } else if (lv <= 10) {
     // Lv.5..10: smooth mid-progression ramp as Emeralds, Black Market & gear unlock
     const t = (lv - 4) / 6; // (0..1]
-    hpMult = 0.86 + t * 0.44; // 0.93 -> 1.30
-    dmgMult = 0.88 + t * 0.24; // 0.92 -> 1.12
-    aggressionMult = 0.92 + t * 0.18; // 0.95 -> 1.10
+    hpMult = 0.96 + t * 0.34; // 1.02 -> 1.30
+    dmgMult = 0.96 + t * 0.16; // 0.99 -> 1.12
+    aggressionMult = 0.96 + t * 0.14; // 0.98 -> 1.10
     turretDamageTakenMult = 1.0 - t * 0.1; // 0.98 -> 0.90
     siegeArmorDr = t * 0.05; // 0.01 -> 0.05
   } else {
