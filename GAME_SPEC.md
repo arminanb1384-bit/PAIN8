@@ -31,7 +31,8 @@
 - `types.ts`: Shared simulation, HUD snapshot, command bus, and world entity interfaces.
 - `worldGeometry.ts`: Mansion footprint, 3-sided Forest wings (`north`, `west`, `east`), gate coordinates, depth/zone helpers.
 - `nav.ts`: 18×32 Mansion tile map, Forest/Hell gate gating, A* pathfinding, circle-vs-tile/tree collision, LOS raycasting.
-- `engine.ts`: Core `GameEngine` loop, phase state machine (`PREP`/`NIGHT`/`DAY`), doors/turrets, Black Market hooks, thin Woods/Combat delegators.
+- `engine.ts`: Core `GameEngine` loop, phase state machine (`PREP`/`NIGHT`/`DAY`), doors/turrets, Black Market hooks, thin Woods/Combat/HUD delegators.
+- `hudViewModel.ts`: Extracted read-only HUD snapshot and contextual drawer view-model builders (`getHudSnapshot`, `getDrawerViewModel`).
 - `woodsSystem.ts`: Extracted Cursed Forest trees, Warding Shrines, breakable Wooden/Silver Crates, geometric pickups, and Stalker/Brute & Raid Zombie simulation.
 - `combatSystem.ts`: Extracted firearm/shotgun/rifle firing, survivor & monster damage intake, HP threshold spoils, dodge i-frames & Perfect Dodge, Monster melee & Perfect Brace parry, and projectile collision simulation.
 - `aiDirector.ts`: Brain 1 director — region tracking, Sawtooth Menace pacing, 60–70% Player pressure regulation, DDA.
