@@ -265,7 +265,7 @@ export const DOOR_HITBOX_SAFETY_MARGIN = 15;
 
 // Combat & Bot Realism Tuning (15-20% calmer global pacing)
 export const SURVIVOR_BASE_SPEED = 142;
-const MONSTER_HP_LEVEL_BONUS = 0.06; // Modest in-match evolution HP bump on top of Account-Level scaling
+const MONSTER_HP_LEVEL_BONUS = 0; // Config.MONSTERS already includes in-match level HP multipliers (avoid double-stack)
 const MONSTER_BLOOD_POOL_SIZE = 64;
 const MONSTER_LAST_STAND_HP_PCT = 0.30;
 const MONSTER_CRIPPLED_CRAWL_HP_PCT = 0.08;
@@ -5304,7 +5304,7 @@ export class GameEngine implements WorldView {
         const mdy = m.y - drop.y;
         if (mdx * mdx + mdy * mdy <= mPickupRSq) {
           this.monsterEmeralds += drop.amount;
-          m.xp += 25 * drop.amount;
+          this.addMonsterXp(10 * drop.amount);
           m.hp = Math.min(m.maxHp, m.hp + Math.round(m.maxHp * 0.04 * drop.amount));
           if (m.isPlayer) {
             this.audio.play('cash');

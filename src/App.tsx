@@ -12,7 +12,7 @@ import { MatchmakingScreen } from './components/MatchmakingScreen';
 import { EndScreen, PauseModal } from './components/Modals';
 import { TitleScreen } from './components/TitleScreen';
 import { Config } from './game/config';
-import { CONTRACT_RARITIES, getContractById } from './game/cursedContracts';
+import { getContractById } from './game/cursedContracts';
 import { GameEngine } from './game/engine';
 import { GameRuntime } from './game/runtime';
 import type {
@@ -885,30 +885,6 @@ export default function App() {
           onSelect={handleSelectContract}
         />
       )}
-
-      {(screen === 'PLAYING' || screen === 'PAUSED') &&
-        hud?.contractOffer?.activeId &&
-        !hud.drawer &&
-        (() => {
-          const active = getContractById(hud.contractOffer.activeId);
-          if (!active) return null;
-          const rarity = CONTRACT_RARITIES[active.rarity];
-          return (
-            <div
-              data-testid="active-contract-tag"
-              style={{ borderColor: `${rarity.accentColor}88` }}
-              className="pointer-events-none absolute bottom-[206px] left-2.5 z-10 flex items-center gap-1.5 rounded-lg border bg-[#090d16]/90 px-2 py-1 text-[10px] font-extrabold tracking-wide text-slate-100 shadow-md"
-            >
-              <span
-                style={{ backgroundColor: rarity.accentColor }}
-                className="w-1.5 h-1.5 rounded-full shrink-0"
-              />
-              <span style={{ color: rarity.accentColor }} className="uppercase">
-                {active.name}
-              </span>
-            </div>
-          );
-        })()}
 
       {screen === 'PAUSED' && (
         <PauseModal

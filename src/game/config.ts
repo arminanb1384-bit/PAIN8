@@ -138,11 +138,11 @@ export const Config = {
 
   START_CASH: 45,
   BEDS: [
-    { inc: 2, overdriveInc: 4, cost: 0, emeraldCost: 0 },
-    { inc: 4, overdriveInc: 8, cost: 40, emeraldCost: 0 },
-    { inc: 7, overdriveInc: 14, cost: 100, emeraldCost: 0 },
-    { inc: 12, overdriveInc: 24, cost: 190, emeraldCost: 1 },
-    { inc: 19, overdriveInc: 38, cost: 320, emeraldCost: 2 },
+    { inc: 3, overdriveInc: 6, cost: 0, emeraldCost: 0 },
+    { inc: 6, overdriveInc: 12, cost: 35, emeraldCost: 0 },
+    { inc: 11, overdriveInc: 22, cost: 90, emeraldCost: 0 },
+    { inc: 18, overdriveInc: 36, cost: 180, emeraldCost: 1 },
+    { inc: 28, overdriveInc: 56, cost: 320, emeraldCost: 2 },
   ],
   DOORS: [
     { hp: 320, cost: 20, emeraldCost: 0, name: 'Wooden Door' },
@@ -153,11 +153,11 @@ export const Config = {
     { hp: 3000, cost: 700, emeraldCost: 3, name: 'Omega Vault' },
   ],
   PRINTERS: [
-    { inc: 1.5, cost: 30, emeraldCost: 0, name: 'Money Printer' },
-    { inc: 3.5, cost: 70, emeraldCost: 0, name: 'Fast Printer' },
-    { inc: 6.5, cost: 140, emeraldCost: 0, name: 'Turbo Press' },
-    { inc: 12, cost: 240, emeraldCost: 1, name: 'Gold Mint' },
-    { inc: 22, cost: 380, emeraldCost: 2, name: 'Mega Mint' },
+    { inc: 2.5, cost: 25, emeraldCost: 0, name: 'Money Printer' },
+    { inc: 6.5, cost: 60, emeraldCost: 0, name: 'Fast Printer' },
+    { inc: 12, cost: 130, emeraldCost: 0, name: 'Turbo Press' },
+    { inc: 21, cost: 240, emeraldCost: 1, name: 'Gold Mint' },
+    { inc: 34, cost: 380, emeraldCost: 2, name: 'Mega Mint' },
   ],
   TURRETS: [
     { dps: 7, cd: 0.45, rng: 245, cost: 45, emeraldCost: 0, name: 'Auto Turret', laser: false },
@@ -295,9 +295,9 @@ export const Config = {
     },
   },
   MONSTERS: [
-    { hp: 460, dmg: 20, atkCd: 1.12, spd: 138, xp: 150 },
-    { hp: 713, dmg: 29, atkCd: 1.02, spd: 146, xp: 230 },
-    { hp: 989, dmg: 39, atkCd: 0.94, spd: 154, xp: 310 },
+    { hp: 460, dmg: 20, atkCd: 1.12, spd: 138, xp: 175 },
+    { hp: 713, dmg: 29, atkCd: 1.02, spd: 146, xp: 245 },
+    { hp: 989, dmg: 39, atkCd: 0.94, spd: 154, xp: 260 },
     { hp: 1265, dmg: 49, atkCd: 0.86, spd: 162, xp: 9999 },
   ],
   MONSTER_IN_MATCH_LEVEL_MULTS: [
@@ -312,10 +312,10 @@ export const Config = {
     blood_weaver: { hpMult: 0.9, doorMult: 0.95, spdMult: 1.08 },
     doppelganger: { hpMult: 0.95, doorMult: 1.05, spdMult: 1.12 },
   },
-  MONSTER_DOOR_XP: 8, // Measured XP per door hit
-  MONSTER_NIGHT_PASSIVE_XP_PER_SEC: 2.2, // Capped NIGHT Threat XP -> ~Lv.3-4 late game at Account Lv.1
-  MONSTER_KILL_XP: 45,
-  MONSTER_BOT_KILL_XP: 95, // Controlled XP surge when Monster eliminates a Survivor bot
+  MONSTER_DOOR_XP: 4, // Slowed XP per door hit so Boss stays Lv.1 through Night 1
+  MONSTER_NIGHT_PASSIVE_XP_PER_SEC: 1.4, // Controlled NIGHT Threat XP (~77 XP/night)
+  MONSTER_KILL_XP: 15,
+  MONSTER_BOT_KILL_XP: 45, // Controlled XP surge on Survivor elimination (never Lv.3 on Day 1)
   MONSTER_BOT_KILL_DMG_BONUS_PCT: 0.14, // +14% permanent attack growth per Survivor kill
   MONSTER_BOT_KILL_HP_BONUS_PCT: 0.05, // +5% permanent max HP growth per Survivor kill
   MONSTER_BOT_KILL_HEAL_PCT: 0.12, // Modest +12% bloodlust heal on kill (never full heal)
