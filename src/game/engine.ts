@@ -1,11 +1,22 @@
 import {
+  BM_BEAR_TRAP_VULN_MULT,
+  BM_MIN_ACCOUNT_LEVEL,
+  BM_POCKET_ITEMS,
+  BM_SYRINGE_DODGE_CD_MULT,
+  BM_SYRINGE_SPEED_MULT,
   createEmptyBloodBaitState,
+  ensurePocketSlots,
   executeBlackMarketCommand,
+  getBlackMarketUnlockCost,
+  getBmItemById,
   getPowerCutCost,
   launchBloodBaitOrb,
   steerMonsterToBaitedRoom,
+  steerMonsterToSoundDecoy,
+  updateBlackMarketConsumables,
   updateBloodBaitSystem,
   type BaitNavCache,
+  type DecoyNavCache,
 } from './blackMarket';
 import {
   getDrawerViewModel as getDrawerViewModelSystem,
@@ -20,13 +31,25 @@ import {
   type AccountZombieScaling,
 } from './config';
 import {
+  MERCENARY_GUNS_MAX_TURRETS,
   drawTwoUniqueContracts,
   getContractById,
   type ContractModifiers,
 } from './cursedContracts';
 import { GridNav } from './nav';
-import type { BlackMarketGearId } from './metaProgression';
-import { accountStorageService } from '../services/accountStorage';
+import {
+  createDefaultSurvivalTalents,
+  getTalentDeepSleepMult,
+  getTalentFastHandsBonusPct,
+  getTalentNightVisionMult,
+  getTalentQuickReflexesCdMult,
+  getTalentStartingCashBonus,
+  type BlackMarketGearId,
+  type ContrabandId,
+  type ExtendedMatchStats,
+  type SurvivalTalentLevels,
+} from './metaProgression';
+import { accountStorageService, type MatchLaunchLoadout } from '../services/accountStorage';
 import {
   HellZoneSystem,
   openHellZoneGate,
@@ -46,11 +69,20 @@ import type { MonsterRaceAbilityId, MonsterRaceId } from '../monster/monsterRace
 import type { MonsterSkillId } from '../monster/monsterSkills';
 import {
   type ForestWing,
+  ZONE2_MIN_ACCOUNT_LEVEL,
   computeSawtoothNightIntensity,
   getGateAtThreshold,
   isPointInForest,
   isPointInMansion,
+  thinTreesForZone2,
 } from './worldGeometry';
+import {
+  applyDamageToZone2Monster as applyDamageToZone2MonsterSystem,
+  resolveZone2CombatInteractions,
+  spawnZone2Encounter as spawnZone2EncounterSystem,
+  updateZone2System,
+  type Zone2SystemContext,
+} from './zone2System';
 import {
   FOREST_ZONE_1_MAX_DEPTH,
   FOREST_ZONE_2_MAX_DEPTH,
@@ -73,6 +105,7 @@ import {
   createWoodsTrees as createWoodsTreesSystem,
   findNearestForestCrate as findNearestForestCrateSystem,
   getForestZone,
+  isEmeraldStalkerZombie,
   resolveZombieClubStrike as resolveZombieClubStrikeSystem,
   rollForestCrateLoot,
   spawnWoodsWave as spawnWoodsWaveSystem,
@@ -109,19 +142,26 @@ import {
   SURVIVOR_DODGE_SPEED,
   applyDamageToMonster as applyDamageToMonsterSystem,
   applyDamageToSurvivor as applyDamageToSurvivorSystem,
+  cancelWhipLatch,
   checkMonsterHpThresholdSpoils as checkMonsterHpThresholdSpoilsSystem,
+  cycleSurvivorWeapon,
+  equipSurvivorWeaponSlot,
   firePlayerManualShot as firePlayerManualShotSystem,
   fireRifleRound as fireRifleRoundSystem,
   fireShotgunPellets as fireShotgunPelletsSystem,
+  getActiveWeaponId,
   getSurvivorAimAngle as getSurvivorAimAngleSystem,
   monsterTryAttack as monsterTryAttackSystem,
   resolveMonsterCleave as resolveMonsterCleaveSystem,
+  swapSurvivorWeapon,
   triggerMonsterDodge as triggerMonsterDodgeSystem,
   triggerPerfectDodge as triggerPerfectDodgeSystem,
   triggerSurvivorDodge as triggerSurvivorDodgeSystem,
   tryFireShotgun as tryFireShotgunSystem,
   tryFireStandardCrateShot as tryFireStandardCrateShotSystem,
   updateProjectiles as updateProjectilesSystem,
+  updateSurvivorWeaponSystems,
+  updateZombieBurns,
   type CombatSystemContext,
   type MonsterDamageOpts,
 } from './combatSystem';
@@ -130,6 +170,8 @@ import {
   canRoomDefenseTarget as canRoomDefenseTargetSystem,
   claimRoomForSurvivor as claimRoomForSurvivorSystem,
   createRooms as createRoomsSystem,
+  getCommandAuraBonus,
+  getEffectiveBedIncome,
   getIncomeRate as getIncomeRateSystem,
   getOrthogonalSlotIndices,
   getSlotOverclockBonus,
@@ -139,6 +181,10 @@ import {
   type RoomDefenseContext,
 } from './roomDefenseSystem';
 import type {
+  ActiveBearTrap,
+  ActiveBloodGrenade,
+  ActiveFlareZone,
+  ActiveSoundDecoy,
   AudioPort,
   BannerTone,
   BloodBaitOrb,
@@ -160,6 +206,7 @@ import type {
   MatchEndResult,
   MatchStats,
   MimicCrate,
+  MireAcidPool,
   Monster,
   MonsterBloodDrop,
   MonsterEvoId,
@@ -180,10 +227,12 @@ import type {
   SupplyDropState,
   Survivor,
   UnclaimedRoomProp,
+  WeaponId,
   WoodlandZombie,
   WoodsEmerald,
   WoodsTree,
   WorldView,
+  Zone2Monster,
 } from './types';
 
 const NIGHT_EVENT_POOL: readonly NightEventId[] = ['door_rust', 'greed_fog', 'blood_moon'];
@@ -218,7 +267,9 @@ export const DOOR_HITBOX_SAFETY_MARGIN = 15;
 export const SURVIVOR_BASE_SPEED = 142;
 const MONSTER_HP_LEVEL_BONUS = 0.06; // Modest in-match evolution HP bump on top of Account-Level scaling
 const MONSTER_BLOOD_POOL_SIZE = 64;
-const MONSTER_WOUNDED_SPEED_MULT = 0.84;
+const MONSTER_LAST_STAND_HP_PCT = 0.30;
+const MONSTER_CRIPPLED_CRAWL_HP_PCT = 0.08;
+const MONSTER_CRIPPLED_CRAWL_SPEED_MULT = 0.35;
 
 export { getOrthogonalSlotIndices, getSlotOverclockBonus };
 
@@ -366,6 +417,7 @@ export class GameEngine implements WorldView {
   private readonly combatCtx: CombatSystemContext;
   private readonly hudCtx: HudViewModelContext;
   private readonly roomDefenseCtx: RoomDefenseContext;
+  private readonly zone2Ctx: Zone2SystemContext;
   private crateTargetedProjectiles = new WeakSet<Projectile>();
   private pvpTargetedProjectiles = new WeakSet<Projectile>();
   private doorGrateProjectiles = new WeakSet<Projectile>();
@@ -403,6 +455,24 @@ export class GameEngine implements WorldView {
   bloodBaitOrbs: BloodBaitOrb[] = [];
   bloodBait: BloodBaitState = createEmptyBloodBaitState();
   private baitNavCache: BaitNavCache = { path: [], repathT: 0, roomId: null };
+  activeBloodGrenades: ActiveBloodGrenade[] = [];
+  activeBearTraps: ActiveBearTrap[] = [];
+  activeFlares: ActiveFlareZone[] = [];
+  activeSoundDecoys: ActiveSoundDecoy[] = [];
+  private nextBmEntityId = 1;
+  private decoyNavCache: DecoyNavCache = { path: [], repathT: 0, decoyId: null };
+  blackMarketUnlockFeeMultOverride: number | null = null;
+  zone2Monsters: Zone2Monster[] = [];
+  mireAcidPools: MireAcidPool[] = [];
+  private nextZone2Id = 1;
+  abyssalPoacherOverride: boolean | null = null;
+  bedOverdriveT = 0;
+  phoenixReviveUsed = false;
+  phoenixDamageBuffActive = false;
+  phantomMistimedVulnT = 0;
+  private phantomDodgeTracking = false;
+  private phantomDodgePerfectThisRoll = false;
+  private suppressCrateNoise = false;
   readonly particlePool: Particle[];
   private particleCursor = 0;
   readonly monsterBloodPool: MonsterBloodDrop[];
@@ -410,6 +480,7 @@ export class GameEngine implements WorldView {
   private monsterBloodTrailT = 0;
   private monsterWoundedAudioT = 0;
   private monsterWoundedBannerSent = false;
+  private monsterLastStandSent = false;
   /** Invisible DDA crate loot mercy luck [0..1] fed quietly by Brain 1 (never shown in UI) */
   private directorLootLuck = 0;
   private prevDirectorSurge = false;
@@ -432,7 +503,169 @@ export class GameEngine implements WorldView {
   }
 
   isBlackMarketUnlocked(): boolean {
-    return this.matchAccountLevel >= 6;
+    return this.matchAccountLevel >= BM_MIN_ACCOUNT_LEVEL;
+  }
+
+  isZone2Unlocked(): boolean {
+    return this.matchAccountLevel >= ZONE2_MIN_ACCOUNT_LEVEL;
+  }
+
+  hasPlayerContract(contractId: string): boolean {
+    if (contractId === 'abyssal_poacher' && this.abyssalPoacherOverride !== null) {
+      return this.abyssalPoacherOverride;
+    }
+    return (this.contractOffer.activeId as string | null) === contractId;
+  }
+
+  hasAbyssalPoacherContract(): boolean {
+    return this.hasPlayerContract('abyssal_poacher');
+  }
+
+  private activeTalents: SurvivalTalentLevels = createDefaultSurvivalTalents(1);
+  activeContraband: ContrabandId | null = null;
+  contractRerollsRemaining = 0;
+  safePouchActive = false;
+  private matchWeaponMinLevels: Partial<Record<WeaponId, number>> = {};
+  private matchCarriedEmeralds = 0;
+  private playerLootedEmeralds = 0;
+  private prevTrackedPlayerEmeralds = 0;
+  private playerBedCashAcc = 0;
+  private night3RaidTriggered = false;
+
+  getPlayerVisionRadiusMult(): number {
+    return (
+      (this.getPlayerContractModifiers().visionRadiusMult ?? 1) *
+      getTalentNightVisionMult(this.activeTalents)
+    );
+  }
+
+  getPlayerWeaponDamageMult(): number {
+    return (
+      this.getPlayerContractModifiers().damageMult *
+      (this.hasPlayerContract('vampires_pact') ? 1.45 : 1)
+    );
+  }
+
+  getPlayerDamageTakenMult(): number {
+    return this.phantomMistimedVulnT > 0 ? 1.35 : 1;
+  }
+
+  getPlayerCommandAuraBonus(): number {
+    const pSurv = this.getPlayerSurvivor();
+    return pSurv ? getCommandAuraBonus(this.roomDefenseCtx, pSurv) : 0;
+  }
+
+  private getRoomUpgradeCost(s: Survivor, baseCost: number): number {
+    if (s.isPlayer && this.hasPlayerContract('shadow_twin')) {
+      return Math.ceil(baseCost * 1.2);
+    }
+    return baseCost;
+  }
+
+  private tryTriggerPhoenixSave(reason: 'lethal_hit' | 'door_breach'): boolean {
+    if (!this.hasPlayerContract('phoenix_pact') || this.phoenixReviveUsed) return false;
+    const pSurv = this.getPlayerSurvivor();
+    if (!pSurv) return false;
+
+    this.phoenixReviveUsed = true;
+    this.phoenixDamageBuffActive = true;
+    pSurv.alive = true;
+    pSurv.hp = pSurv.maxHp;
+    pSurv.stunT = 0;
+    pSurv.hitT = 0;
+    pSurv.dodgeIframeT = Math.max(pSurv.dodgeIframeT ?? 0, 1.0);
+
+    const rm = pSurv.roomId !== null ? this.rooms[pSurv.roomId] : null;
+    if (rm) {
+      rm.doorBroken = false;
+      rm.doorHp = rm.doorMaxHp;
+      rm.doorFlash = 1.0;
+    }
+
+    const blastX = reason === 'door_breach' && rm ? rm.door.x : pSurv.x;
+    const blastY = reason === 'door_breach' && rm ? rm.door.y : pSurv.y;
+    const blastRadius = 210;
+
+    // Fiery explosion stuns & burns nearby Boss, Zombies, and Zone 2 monsters
+    const m = this.monster;
+    if (m && m.hp > 0 && Math.hypot(m.x - blastX, m.y - blastY) <= blastRadius) {
+      m.stunT = Math.max(m.stunT, 1.8);
+      m.burnT = Math.max(m.burnT, 5.0);
+      m.burnDps = Math.max(m.burnDps, 16);
+      this.applyDamageToMonster(85, true, {
+        particleCol: '#fb923c',
+        fromTurretOrGun: false,
+      });
+    }
+    for (let zi = 0; zi < this.zombies.length; zi++) {
+      const z = this.zombies[zi];
+      if (!z.alive || z.hp <= 0) continue;
+      if (Math.hypot(z.x - blastX, z.y - blastY) <= blastRadius) {
+        z.stunT = Math.max(z.stunT ?? 0, 2.0);
+        z.burnT = Math.max(z.burnT ?? 0, 5.0);
+        z.burnDps = Math.max(z.burnDps ?? 0, 16);
+        this.applyDamageToZombie(z, 90, pSurv.id, 0, 0, 'other');
+      }
+    }
+    for (let i = 0; i < this.zone2Monsters.length; i++) {
+      const zm = this.zone2Monsters[i];
+      if (!zm.alive || zm.hp <= 0) continue;
+      if (Math.hypot(zm.x - blastX, zm.y - blastY) <= blastRadius) {
+        zm.stunT = Math.max(zm.stunT, 2.0);
+        this.applyDamageToZone2Monster(zm, 95, pSurv.id, 0, 0);
+      }
+    }
+
+    this.audio.play('shrineIgnite', 1.0);
+    this.shake = Math.max(this.shake, 11);
+    this.hitstopTimer = Math.max(this.hitstopTimer, 0.08);
+    this.shockwaves.push({
+      x: blastX,
+      y: blastY,
+      r: 14,
+      maxR: blastRadius,
+      col: '#fb923c',
+      a: 0.98,
+    });
+    this.shockwaves.push({
+      x: blastX,
+      y: blastY,
+      r: 8,
+      maxR: blastRadius * 0.65,
+      col: '#fde047',
+      a: 0.92,
+    });
+    this.spawnParticles(blastX, blastY, '#fb923c', 22, 165);
+    this.spawnParticles(blastX, blastY, '#fde047', 14, 130);
+    this.spawnFloat(blastX, blastY - 36, 'PHOENIX REBIRTH! +20% DMG', '#fde047');
+    this.onBanner?.('PHOENIX REBIRTH — FULL HP & +20% PERMANENT DAMAGE!', 'day');
+    this.onEventFeed?.(
+      'Phoenix Pact triggered! Fiery blast restored full HP & Door + permanent +20% damage!',
+      'info',
+    );
+    this.forceHudSync = true;
+    return true;
+  }
+
+  awardBloodKey(count = 1): void {
+    const safeCount = Math.max(0, Math.round(count));
+    if (safeCount <= 0) return;
+    this.stats.bloodKeysEarned = (this.stats.bloodKeysEarned ?? 0) + safeCount;
+    const profile = accountStorageService.getProfile();
+    accountStorageService.saveProfile({
+      ...profile,
+      bloodKeys: profile.bloodKeys + safeCount,
+    });
+  }
+
+  getBlackMarketUnlockFeeMultiplier(): number {
+    if (this.blackMarketUnlockFeeMultOverride !== null) {
+      return Math.max(0, this.blackMarketUnlockFeeMultOverride);
+    }
+    if (this.hasPlayerContract('contraband_junkie')) {
+      return 2;
+    }
+    return 1;
   }
 
   isForestWingUnlocked(wing: ForestWing | null): boolean {
@@ -443,13 +676,15 @@ export class GameEngine implements WorldView {
   floats: FloatingText[] = [];
   shockwaves: Shockwave[] = [];
   slashArcs: SlashArc[] = [];
-  stats: MatchStats & {
-    cratesLooted: number;
-    bloodBaitsUsed: number;
-    doorsBreached: number;
-    survivalSec: number;
-    bountyActive: boolean;
-  } = {
+  stats: MatchStats &
+    ExtendedMatchStats & {
+      cratesLooted: number;
+      bloodBaitsUsed: number;
+      doorsBreached: number;
+      survivalSec: number;
+      bountyActive: boolean;
+      bloodKeysEarned: number;
+    } = {
     cash: 0,
     dmg: 0,
     time: 0,
@@ -459,11 +694,31 @@ export class GameEngine implements WorldView {
     doorsBreached: 0,
     survivalSec: 0,
     bountyActive: false,
+    bloodKeysEarned: 0,
+    bossDmg: 0,
+    bossKilled: false,
+    miniBossKilled: false,
+    forestCratesBroken: 0,
+    shrinesLit: 0,
+    z1ZombiesKilled: 0,
+    handheldKills: 0,
+    emeraldStalkersKilled: 0,
+    zone2MonstersKilled: 0,
+    bmItemsUsed: 0,
+    doorUpgrades: 0,
+    bedCashEarned: 0,
+    night3RaidSurvived: false,
+    bloodKeysAlreadyCredited: 0,
+    carriedInEmeralds: 0,
+    emeraldsLooted: 0,
+    safePouchActive: false,
   };
   private activeSurvivorPerk: string | null = null;
   private activeMonsterRelic: string | null = null;
   activeEquippedWeapon: BlackMarketGearId | null = null;
   activeEquippedWearable: BlackMarketGearId | null = null;
+  configuredWeaponSlots: [WeaponId, WeaponId | null] | null = null;
+  configuredWeaponStartLevel = 1;
   private bloodhoundTimer = 0;
   private monsterKnockbackAccum = 0;
   contractOffer: ContractOfferState = {
@@ -558,6 +813,10 @@ export class GameEngine implements WorldView {
         this.spawnParticles(rm.door.x, rm.door.y, '#fb923c', 7, 100);
         this.spawnFloat(rm.door.x, rm.door.y - 24, `-${dmg}`, '#fb923c');
         if (rm.doorHp <= 0) {
+          const pSurv = this.getPlayerSurvivor();
+          if (pSurv && pSurv.roomId === rm.id && this.tryTriggerPhoenixSave('door_breach')) {
+            return;
+          }
           rm.doorBroken = true;
           if (this.monster?.isPlayer) {
             this.stats.doorsBreached += 1;
@@ -684,6 +943,12 @@ export class GameEngine implements WorldView {
       get monsterRaceEngine() {
         return engine.monsterRaceEngine;
       },
+      get matchElapsedSec() {
+        return engine.stats.time;
+      },
+      get bedOverdriveT() {
+        return engine.bedOverdriveT;
+      },
       get prevDoorBraceWindow() {
         return engine.prevDoorBraceWindow;
       },
@@ -701,6 +966,7 @@ export class GameEngine implements WorldView {
       },
       getPlayerSurvivor: () => engine.getPlayerSurvivor(),
       getPlayerContractModifiers: () => engine.getPlayerContractModifiers(),
+      hasPlayerContract: (contractId) => engine.hasPlayerContract(contractId),
       moveUnclaimedPropToRoom: (prop, rm) => engine.moveUnclaimedPropToRoom(prop, rm),
       isDoorBraceWindowActive: (rm) => engine.isDoorBraceWindowActive(rm),
       inRoom: (x, y, r) => engine.inRoom(x, y, r),
@@ -1030,6 +1296,31 @@ export class GameEngine implements WorldView {
       nextWoodsEntityId: () => engine.nextWoodsEntityId++,
       getPlayerSurvivor: () => engine.getPlayerSurvivor(),
       getPlayerContractModifiers: () => engine.getPlayerContractModifiers(),
+      hasPlayerContract: (contractId) => engine.hasPlayerContract(contractId),
+      getPlayerWeaponDamageMult: () => engine.getPlayerWeaponDamageMult(),
+      getPlayerDamageTakenMult: () => engine.getPlayerDamageTakenMult(),
+      onPlayerDodgeStarted: (wasImmediatePerfect) => {
+        if (engine.hasPlayerContract('phantom_step')) {
+          engine.phantomDodgeTracking = true;
+          engine.phantomDodgePerfectThisRoll = wasImmediatePerfect;
+        }
+      },
+      onPlayerPerfectDodge: () => {
+        if (engine.phantomDodgeTracking) {
+          engine.phantomDodgePerfectThisRoll = true;
+        }
+      },
+      stunNearbyZone2Monsters: (x, y, radius, dur) => {
+        for (let i = 0; i < engine.zone2Monsters.length; i++) {
+          const zm = engine.zone2Monsters[i];
+          if (!zm.alive || zm.hp <= 0) continue;
+          if (Math.hypot(zm.x - x, zm.y - y) <= radius) {
+            zm.stunT = Math.max(zm.stunT, dur);
+            engine.spawnFloat(zm.x, zm.y - 26, 'STUNNED!', '#38bdf8');
+          }
+        }
+      },
+      tryTriggerPhoenixSave: (reason) => engine.tryTriggerPhoenixSave(reason),
       inOwnRoom: (s) => engine.inOwnRoom(s),
       isSafelyInLockedRoom: (s) => engine.isSafelyInLockedRoom(s),
       isSurvivorProtectedFromPoint: (target, ox, oy) =>
@@ -1143,10 +1434,23 @@ export class GameEngine implements WorldView {
       get pvpTargetedProjectiles() {
         return engine.pvpTargetedProjectiles;
       },
+      get activeBloodGrenades() {
+        return engine.activeBloodGrenades;
+      },
+      get activeBearTraps() {
+        return engine.activeBearTraps;
+      },
+      get activeFlares() {
+        return engine.activeFlares;
+      },
+      get activeSoundDecoys() {
+        return engine.activeSoundDecoys;
+      },
       getPlayerSurvivor: () => engine.getPlayerSurvivor(),
       getPlayerContractModifiers: () => engine.getPlayerContractModifiers(),
       getIncomeRate: (s) => engine.getIncomeRate(s),
       isBlackMarketUnlocked: () => engine.isBlackMarketUnlocked(),
+      getBlackMarketUnlockFeeMultiplier: () => engine.getBlackMarketUnlockFeeMultiplier(),
       inOwnRoom: (s) => engine.inOwnRoom(s),
       isDoorBraceWindowActive: (rm) => engine.isDoorBraceWindowActive(rm),
       distanceToDoorBox: (rm, x, y) => engine.distanceToDoorBox(rm, x, y),
@@ -1158,6 +1462,110 @@ export class GameEngine implements WorldView {
       getSlotOverclockBonus: (room, slotIdx, includeEmpty) =>
         getSlotOverclockBonus(room, slotIdx, includeEmpty),
       getSellRefund: (kind, lv) => getSellRefund(kind, lv),
+    };
+    this.zone2Ctx = {
+      audio: this.audio,
+      get matchAccountLevel() {
+        return engine.matchAccountLevel;
+      },
+      get survivors() {
+        return engine.survivors;
+      },
+      get zone2Monsters() {
+        return engine.zone2Monsters;
+      },
+      get mireAcidPools() {
+        return engine.mireAcidPools;
+      },
+      get projectiles() {
+        return engine.projectiles;
+      },
+      get crateTargetedProjectiles() {
+        return engine.crateTargetedProjectiles;
+      },
+      get pvpTargetedProjectiles() {
+        return engine.pvpTargetedProjectiles;
+      },
+      get activeBloodGrenades() {
+        return engine.activeBloodGrenades;
+      },
+      get activeBearTraps() {
+        return engine.activeBearTraps;
+      },
+      get activeFlares() {
+        return engine.activeFlares;
+      },
+      get playerAutoFire() {
+        return engine.playerAutoFire;
+      },
+      get manualFireHeld() {
+        return engine.manualFireHeld;
+      },
+      get activeEquippedWeapon() {
+        return engine.activeEquippedWeapon;
+      },
+      hasAbyssalPoacherContract: () => engine.hasAbyssalPoacherContract(),
+      nextEntityId: () => engine.nextZone2Id++,
+      getPlayerDamageMultiplier: () => engine.getPlayerWeaponDamageMult(),
+      applyDamageToSurvivor: (s, dmg) => {
+        engine.applyDamageToSurvivor(s, dmg);
+      },
+      triggerPerfectDodge: (actor) => {
+        engine.triggerPerfectDodge('survivor', actor.x, actor.y);
+      },
+      awardBloodKey: (count) => {
+        engine.stats.miniBossKilled = true;
+        engine.awardBloodKey(count);
+      },
+      addPlayerDamageStat: (dmg) => {
+        engine.stats.dmg += dmg;
+      },
+      addPlayerCashStat: (cash) => {
+        engine.stats.cash += cash;
+      },
+      addKillStat: () => {
+        engine.stats.kills += 1;
+        engine.stats.zone2MonstersKilled = (engine.stats.zone2MonstersKilled ?? 0) + 1;
+        engine.stats.handheldKills = (engine.stats.handheldKills ?? 0) + 1;
+        const pSurv = engine.getPlayerSurvivor();
+        if (pSurv && pSurv.alive && engine.hasPlayerContract('vampires_pact')) {
+          const before = pSurv.hp;
+          pSurv.hp = Math.min(pSurv.maxHp, pSurv.hp + 45);
+          const healed = Math.round(pSurv.hp - before);
+          if (healed > 0) {
+            engine.spawnFloat(pSurv.x, pSurv.y - 30, `+${healed} HP`, '#fb7185');
+            engine.spawnParticles(pSurv.x, pSurv.y - 8, '#fb7185', 8, 70);
+          }
+        }
+      },
+      spawnParticles: (x, y, col, count = 6, speed = 80) =>
+        engine.spawnParticles(x, y, col, count, speed),
+      spawnFloat: (x, y, txt, col) => engine.spawnFloat(x, y, txt, col),
+      spawnShockwave: (x, y, maxR, col) => {
+        engine.shockwaves.push({ x, y, r: 8, maxR, col, a: 1 });
+      },
+      spawnSlashArc: (x, y, ang, col, radius, spread, kind) => {
+        engine.slashArcs.push({
+          x,
+          y,
+          ang,
+          life: 0.24,
+          maxLife: 0.24,
+          col,
+          radius,
+          spread,
+          kind,
+        });
+      },
+      emitNoiseRipple: (x, y, loudness, col, sourceId) =>
+        engine.emitNoiseRipple(x, y, loudness, col, sourceId),
+      triggerShake: (amount, dirX, dirY) => {
+        engine.shake = Math.max(engine.shake, amount);
+        if (dirX !== undefined) engine.shakeDirX = dirX;
+        if (dirY !== undefined) engine.shakeDirY = dirY;
+      },
+      onBanner: (text, tone) => engine.onBanner?.(text, tone),
+      onEventFeed: (text, tone) => engine.onEventFeed?.(text, tone),
     };
     this.resetWorld();
   }
@@ -1343,6 +1751,22 @@ export class GameEngine implements WorldView {
     this.bloodBaitOrbs = [];
     this.bloodBait = createEmptyBloodBaitState();
     this.baitNavCache = { path: [], repathT: 0, roomId: null };
+    this.activeBloodGrenades = [];
+    this.activeBearTraps = [];
+    this.activeFlares = [];
+    this.activeSoundDecoys = [];
+    this.nextBmEntityId = 1;
+    this.decoyNavCache = { path: [], repathT: 0, decoyId: null };
+    this.zone2Monsters = [];
+    this.mireAcidPools = [];
+    this.nextZone2Id = 1;
+    this.bedOverdriveT = 0;
+    this.phoenixReviveUsed = false;
+    this.phoenixDamageBuffActive = false;
+    this.phantomMistimedVulnT = 0;
+    this.phantomDodgeTracking = false;
+    this.phantomDodgePerfectThisRoll = false;
+    this.suppressCrateNoise = false;
     for (let i = 0; i < this.particlePool.length; i++) {
       this.particlePool[i].active = false;
     }
@@ -1354,6 +1778,7 @@ export class GameEngine implements WorldView {
     this.monsterBloodTrailT = 0;
     this.monsterWoundedAudioT = 0;
     this.monsterWoundedBannerSent = false;
+    this.monsterLastStandSent = false;
     this.directorLootLuck = 0;
     this.prevDirectorSurge = false;
     this.directorPeakWaveCd = 0;
@@ -1371,7 +1796,35 @@ export class GameEngine implements WorldView {
       doorsBreached: 0,
       survivalSec: 0,
       bountyActive: false,
+      bloodKeysEarned: 0,
+      bossDmg: 0,
+      bossKilled: false,
+      miniBossKilled: false,
+      forestCratesBroken: 0,
+      shrinesLit: 0,
+      z1ZombiesKilled: 0,
+      handheldKills: 0,
+      emeraldStalkersKilled: 0,
+      zone2MonstersKilled: 0,
+      bmItemsUsed: 0,
+      doorUpgrades: 0,
+      bedCashEarned: 0,
+      night3RaidSurvived: false,
+      bloodKeysAlreadyCredited: 0,
+      carriedInEmeralds: 0,
+      emeraldsLooted: 0,
+      safePouchActive: false,
     };
+    this.activeTalents = createDefaultSurvivalTalents(1);
+    this.activeContraband = null;
+    this.contractRerollsRemaining = 0;
+    this.safePouchActive = false;
+    this.matchWeaponMinLevels = {};
+    this.matchCarriedEmeralds = 0;
+    this.playerLootedEmeralds = 0;
+    this.prevTrackedPlayerEmeralds = 0;
+    this.playerBedCashAcc = 0;
+    this.night3RaidTriggered = false;
     this.activeSurvivorPerk = null;
     this.activeMonsterRelic = null;
     this.activeEquippedWeapon = null;
@@ -1399,6 +1852,7 @@ export class GameEngine implements WorldView {
    * and (during NIGHT) draws the AI Monster's attention toward loud free-roaming activity.
    */
   emitNoiseRipple(x: number, y: number, loudness: number, col = '#38bdf8', sourceId?: string): void {
+    if (this.suppressCrateNoise) return;
     if (this.noiseRipples.length >= 16) {
       this.noiseRipples.shift();
     }
@@ -1452,22 +1906,87 @@ export class GameEngine implements WorldView {
    * and distributes the remaining 30% among other living survivors' rooms.
    */
   triggerForestZombieRaid(dayNumber = this.dayCount): number {
-    return triggerForestZombieRaidSystem(this.woodsCtx, dayNumber);
+    const spawned = triggerForestZombieRaidSystem(this.woodsCtx, dayNumber);
+    if (spawned > 0 || dayNumber >= ZOMBIE_RAID_START_DAY) {
+      this.night3RaidTriggered = true;
+    }
+    return spawned;
   }
 
   private createRooms(): Room[] {
     return createRoomsSystem();
   }
 
-  startMatch(_playerRole: Role, roster: RosterEntry[]): void {
+  setWeaponLoadout(slot0: WeaponId, slot1: WeaponId | null = null, startLevel = 1): void {
+    this.configuredWeaponSlots = [slot0, slot1];
+    this.configuredWeaponStartLevel = Math.max(
+      1,
+      Math.min(Config.WEAPON_UPGRADE_TRACK.length, Math.round(startLevel || 1)),
+    );
+    const p = this.getPlayerSurvivor();
+    if (p && this.mode === 'PLAYING') {
+      p.weaponSlots = [slot0, slot1];
+      p.activeWeaponSlot = 0;
+      p.gunLv = Math.max(p.gunLv, this.configuredWeaponStartLevel);
+      cancelWhipLatch(p);
+      p.flameActiveT = 0;
+      this.forceHudSync = true;
+    }
+  }
+
+  rerollContractOffer(): boolean {
+    if (this.mode !== 'PLAYING' || this.contractOffer.resolved || this.contractRerollsRemaining <= 0) {
+      return false;
+    }
+    this.contractRerollsRemaining = Math.max(0, this.contractRerollsRemaining - 1);
+    const profile = accountStorageService.getProfile();
+    const prev = this.contractOffer.options;
+    let [c1, c2] = drawTwoUniqueContracts({
+      unlockedIds: profile.unlockedContractIds,
+      accountLevel: this.matchAccountLevel,
+    });
+    for (let attempt = 0; attempt < 3 && (prev.includes(c1.id) || prev.includes(c2.id)); attempt++) {
+      [c1, c2] = drawTwoUniqueContracts({
+        unlockedIds: profile.unlockedContractIds,
+        accountLevel: this.matchAccountLevel,
+      });
+    }
+    this.contractOffer = {
+      options: [c1.id, c2.id],
+      timer: 6.0,
+      activeId: null,
+      resolved: false,
+    };
+    this.audio.play('click');
+    const pSurv = this.getPlayerSurvivor();
+    if (pSurv) {
+      this.spawnFloat(pSurv.x, pSurv.y - 34, 'CONTRACTS REROLLED!', '#c084fc');
+    }
+    this.forceHudSync = true;
+    return true;
+  }
+
+  startMatch(_playerRole: Role, roster: RosterEntry[], launchOverride?: MatchLaunchLoadout): void {
     // Survivor-only lock: human player is ALWAYS Survivor, Monster is 100% AI-controlled
     this.playerRole = 'survivor';
     this.resetWorld();
     this.mode = 'PLAYING';
 
+    const launchLoadout = launchOverride ?? accountStorageService.consumeMatchLaunchLoadout();
     const profile = accountStorageService.getProfile();
+    this.activeTalents = { ...launchLoadout.talents };
+    this.activeContraband = launchLoadout.contraband;
+    this.safePouchActive = this.activeContraband === 'safe_pouch';
+    this.contractRerollsRemaining = this.activeContraband === 'contract_reroll' ? 1 : 0;
+    this.stats.safePouchActive = this.safePouchActive;
+    this.matchWeaponMinLevels = { ...launchLoadout.weaponLevels };
+
     this.matchAccountLevel = Math.max(1, Math.min(30, Math.round(profile.level || 1)));
     this.nav.setAccountLevel(this.matchAccountLevel);
+    if (this.matchAccountLevel >= ZONE2_MIN_ACCOUNT_LEVEL) {
+      this.woodsTrees = thinTreesForZone2(this.woodsTrees);
+      this.nav.setWoodsTrees(this.woodsTrees);
+    }
     this.monsterScaling = computeAccountLevelMonsterScaling(this.matchAccountLevel);
     this.zombieScaling = computeAccountLevelZombieScaling(this.matchAccountLevel);
     this.activeSurvivorPerk = profile.equippedSurvivorPerk;
@@ -1482,6 +2001,7 @@ export class GameEngine implements WorldView {
     }
     const [c1, c2] = drawTwoUniqueContracts({
       unlockedIds: profile.unlockedContractIds,
+      accountLevel: this.matchAccountLevel,
       guaranteeRarePlus,
     });
     this.contractOffer = {
@@ -1507,14 +2027,40 @@ export class GameEngine implements WorldView {
         const isHumanSurvivor = p.isPlayer || (!hasPlayerSurvivor && si === 0);
         const hasSpeedBoots = isHumanSurvivor && this.activeEquippedWearable === 'speed_boots';
         const hasArmoredVest = isHumanSurvivor && this.activeEquippedWearable === 'armored_vest';
-        const hasEquippedWeapon =
-          isHumanSurvivor &&
-          (this.activeEquippedWeapon === 'shotgun' || this.activeEquippedWeapon === 'rifle');
         const startSpeed = hasSpeedBoots
           ? SURVIVOR_BASE_SPEED * GEAR_SPEED_BOOTS_MULT
           : SURVIVOR_BASE_SPEED;
         const startMaxHp = hasArmoredVest ? Math.round(100 * GEAR_ARMORED_VEST_HP_MULT) : 100;
-        const startGunLv = hasEquippedWeapon ? 1 : 0;
+        const playerSlots: [WeaponId, WeaponId | null] | undefined = isHumanSurvivor
+          ? this.configuredWeaponSlots
+            ? [this.configuredWeaponSlots[0], this.configuredWeaponSlots[1]]
+            : [launchLoadout.weaponSlots[0], launchLoadout.weaponSlots[1]]
+          : undefined;
+        // Player enters match with equipped weapon(s) ready at permanent level (or configured test level)
+        const startWeaponId = playerSlots ? playerSlots[0] : 'pistol';
+        const permWeaponLv = Math.max(1, launchLoadout.weaponLevels[startWeaponId] ?? 1);
+        const startGunLv = isHumanSurvivor
+          ? Math.max(
+              1,
+              permWeaponLv,
+              Math.min(Config.WEAPON_UPGRADE_TRACK.length, Math.round(this.configuredWeaponStartLevel || 1)),
+            )
+          : 0;
+        const startCash = isHumanSurvivor
+          ? Config.START_CASH + getTalentStartingCashBonus(this.activeTalents)
+          : Config.START_CASH;
+        const carryEmeralds = isHumanSurvivor
+          ? Math.max(0, Math.floor(launchLoadout.carryInEmeralds || 0))
+          : 0;
+        if (isHumanSurvivor) {
+          this.matchCarriedEmeralds = carryEmeralds;
+          this.playerLootedEmeralds = 0;
+          this.prevTrackedPlayerEmeralds = carryEmeralds;
+          this.stats.carriedInEmeralds = carryEmeralds;
+        }
+        const playerDodgeCd = isHumanSurvivor
+          ? SURVIVOR_DODGE_CD * getTalentQuickReflexesCdMult(this.activeTalents)
+          : SURVIVOR_DODGE_CD;
 
         this.survivors.push({
           id: p.id,
@@ -1530,8 +2076,8 @@ export class GameEngine implements WorldView {
           hp: startMaxHp,
           maxHp: startMaxHp,
           alive: true,
-          cash: Config.START_CASH,
-          emeralds: 0,
+          cash: startCash,
+          emeralds: carryEmeralds,
           bloodBaitUses: 0,
           bloodBaitCd: 0,
           incAcc: 0,
@@ -1540,6 +2086,10 @@ export class GameEngine implements WorldView {
           isHunting: false,
           state: 'IDLE',
           gunLv: startGunLv,
+          weaponSlots: playerSlots,
+          activeWeaponSlot: isHumanSurvivor ? 0 : undefined,
+          weaponLockT: 0,
+          whipLatch: null,
           shootCd: 0,
           fireT: 0,
           hitT: 0,
@@ -1575,13 +2125,22 @@ export class GameEngine implements WorldView {
           moveVelY: 0,
           dodgeT: 0,
           dodgeCd: 0,
-          dodgeMaxCd: SURVIVOR_DODGE_CD,
+          dodgeMaxCd: playerDodgeCd,
           dodgeIframeT: 0,
           dodgeDirX: 0,
           dodgeDirY: 0,
           perfectBuffT: 0,
           perfectFlashT: 0,
           dodgeAfterimages: [],
+          pocketItems: isHumanSurvivor
+            ? this.activeContraband === 'pocket_flare'
+              ? ['flare', null]
+              : [null, null]
+            : undefined,
+          syringeBuffT: 0,
+          syringeCrashPending: false,
+          visionBlurT: 0,
+          allSeeingPulseT: 0,
         });
         si++;
       } else {
@@ -1675,6 +2234,7 @@ export class GameEngine implements WorldView {
       }
     }
     this.spawnWoodsWave();
+    this.spawnZone2Encounter();
     this.spawnUnclaimedRoomProps();
     this.hellZone.reset(this.monster?.dmg);
     this.monsterSkillEngine.resetForMatch();
@@ -1739,15 +2299,20 @@ export class GameEngine implements WorldView {
 
   private getPlayerContractModifiers(): ContractModifiers {
     const c = this.contractOffer.activeId ? getContractById(this.contractOffer.activeId) : null;
-    return (
-      c?.modifiers ?? {
-        startCashBonus: 0,
-        incomeMult: 1,
-        moveSpeedMult: 1,
-        doorHpMult: 1,
-        damageMult: 1,
-      }
-    );
+    const base: ContractModifiers = c?.modifiers ?? {
+      startCashBonus: 0,
+      incomeMult: 1,
+      moveSpeedMult: 1,
+      doorHpMult: 1,
+      damageMult: 1,
+    };
+    if (!this.phoenixDamageBuffActive) {
+      return base;
+    }
+    return {
+      ...base,
+      damageMult: base.damageMult * 1.2,
+    };
   }
 
   private claimRoomForSurvivor(s: Survivor, rm: Room): void {
@@ -1782,6 +2347,30 @@ export class GameEngine implements WorldView {
       sabotageUnlocked: this.dayCount >= 2,
       mimicCrates: this.mimicCrates,
       nextMimicCrateId: () => this.nextMimicCrateId++,
+      unlockFeeMult: this.getBlackMarketUnlockFeeMultiplier(),
+      activeBloodGrenades: this.activeBloodGrenades,
+      activeBearTraps: this.activeBearTraps,
+      activeFlares: this.activeFlares,
+      activeSoundDecoys: this.activeSoundDecoys,
+      nextBmEntityId: () => this.nextBmEntityId++,
+      emitNoiseRipple: (x: number, y: number, loudness: number, col: string, sourceId?: string) =>
+        this.emitNoiseRipple(x, y, loudness, col, sourceId),
+      zombies: this.zombies,
+      monster: this.monster,
+      applyDamageToZombie: (
+        z: WoodlandZombie,
+        amount: number,
+        shooterId?: string,
+        kbX?: number,
+        kbY?: number,
+        damageSource?: 'turret' | 'gun' | 'other',
+      ) => this.applyDamageToZombie(z, amount, shooterId, kbX, kbY, damageSource),
+      applyDamageToMonster: (amount: number, fromPlayer: boolean, opts?: MonsterDamageOpts) =>
+        this.applyDamageToMonster(amount, fromPlayer, opts),
+      nav: this.nav,
+      onForceHudSync: () => {
+        this.forceHudSync = true;
+      },
     };
   }
 
@@ -1887,10 +2476,10 @@ export class GameEngine implements WorldView {
         this.spawnFloat(
           r.blackMarketPos.x,
           r.blackMarketPos.y - 24,
-          '🔒 Unlocks at Account Lv.6',
+          `🔒 Unlocks at Account Lv.${BM_MIN_ACCOUNT_LEVEL}`,
           '#fbbf24',
         );
-        this.onEventFeed?.('Black Market unlocks at Account Lv.6', 'warn');
+        this.onEventFeed?.(`Black Market unlocks at Account Lv.${BM_MIN_ACCOUNT_LEVEL}`, 'warn');
         return { claimedRoom: false, drawerTarget: null };
       }
       return { claimedRoom: false, drawerTarget: { type: 'blackMarket' } };
@@ -1922,6 +2511,9 @@ export class GameEngine implements WorldView {
     const r = s.roomId !== null ? this.rooms[s.roomId] : null;
     const isBlackMarketCmd =
       cmd.type === 'repairBlackMarket' ||
+      cmd.type === 'unlockBlackMarket' ||
+      cmd.type === 'buyBmItem' ||
+      cmd.type === 'usePocketItem' ||
       cmd.type === 'blackMarketTrade' ||
       cmd.type === 'throwBloodBait' ||
       cmd.type === 'mutateStructure' ||
@@ -1929,12 +2521,62 @@ export class GameEngine implements WorldView {
       cmd.type === 'sabotageMimicCrate';
     if (isBlackMarketCmd && !this.isBlackMarketUnlocked()) {
       if (s.isPlayer) {
-        this.spawnFloat(s.x, s.y - 24, '🔒 Unlocks at Account Lv.6', '#fbbf24');
-        this.onEventFeed?.('Black Market unlocks at Account Lv.6', 'warn');
+        this.spawnFloat(
+          s.x,
+          s.y - 24,
+          `🔒 Unlocks at Account Lv.${BM_MIN_ACCOUNT_LEVEL}`,
+          '#fbbf24',
+        );
+        this.onEventFeed?.(`Black Market unlocks at Account Lv.${BM_MIN_ACCOUNT_LEVEL}`, 'warn');
       }
       return;
     }
+    if (
+      cmd.type === 'buyBmItem' &&
+      s.isPlayer &&
+      this.hasPlayerContract('contraband_junkie')
+    ) {
+      if (!s.alive || !r || !r.blackMarketRepaired) return;
+      const item = getBmItemById(cmd.itemId);
+      if (!item) return;
+      const slots = ensurePocketSlots(s);
+      let targetSlot: 0 | 1 | null = null;
+      if (cmd.slot !== undefined) {
+        if (slots[cmd.slot] === null) targetSlot = cmd.slot;
+      } else if (slots[0] === null) {
+        targetSlot = 0;
+      } else if (slots[1] === null) {
+        targetSlot = 1;
+      }
+      if (targetSlot === null) {
+        this.audio.play('click', 0.6);
+        this.spawnFloat(s.x, s.y - 26, 'POCKETS FULL (2/2)', '#fb7185');
+        this.onEventFeed?.('Both pocket slots are full (2/2)!', 'warn');
+        return;
+      }
+      const discountedCash = Math.round(item.cashCost * 0.5);
+      if (s.cash < discountedCash) {
+        this.audio.play('click', 0.6);
+        this.spawnFloat(s.x, s.y - 26, `NEED $${discountedCash}`, '#fbbf24');
+        return;
+      }
+      s.cash -= discountedCash;
+      slots[targetSlot] = item.id;
+      this.audio.play('build');
+      this.spawnParticles(r.blackMarketPos.x, r.blackMarketPos.y - 6, item.accent, 10, 95);
+      this.spawnFloat(s.x, s.y - 26, `${item.name.toUpperCase()} ($${discountedCash})`, item.accent);
+      this.onEventFeed?.(
+        `Contraband Junkie: ${item.name} ($${discountedCash}, 0💎) → Pocket ${targetSlot + 1}`,
+        'info',
+      );
+      this.forceHudSync = true;
+      return;
+    }
     const orbsBefore = this.bloodBaitOrbs.length;
+    const pocketSlotHadItem =
+      cmd.type === 'usePocketItem' &&
+      s.isPlayer &&
+      Boolean(s.pocketItems && s.pocketItems[cmd.slot] !== null);
     if (executeBlackMarketCommand(cmd, s, r, this.getBlackMarketHooks())) {
       if (
         cmd.type === 'throwBloodBait' &&
@@ -1942,6 +2584,14 @@ export class GameEngine implements WorldView {
         this.bloodBaitOrbs.length > orbsBefore
       ) {
         this.stats.bloodBaitsUsed += 1;
+      }
+      if (
+        cmd.type === 'usePocketItem' &&
+        pocketSlotHadItem &&
+        s.pocketItems &&
+        s.pocketItems[cmd.slot] === null
+      ) {
+        this.stats.bmItemsUsed = (this.stats.bmItemsUsed ?? 0) + 1;
       }
       return;
     }
@@ -1960,13 +2610,21 @@ export class GameEngine implements WorldView {
         s.vy = cmd.dy;
         if (Math.hypot(cmd.dx, cmd.dy) > 0.1) {
           const wasSleeping = s.isSleeping;
+          if (s.whipLatch) {
+            cancelWhipLatch(s);
+          }
           s.path = [];
           s.claimRoomId = null;
           s.isSleeping = false;
           if (Math.abs(cmd.dx) > 0.1) s.facing = cmd.dx > 0 ? 1 : -1;
           if (wasSleeping && s.isPlayer && !s.isHunting && s.roomId !== null) {
-            this.spawnFloat(s.x, s.y - 30, 'LEFT BED', '#fbbf24');
-            this.onEventFeed?.('LEFT BED — INCOME REDUCED', 'warn');
+            if (this.hasPlayerContract('shadow_twin')) {
+              this.spawnFloat(s.x, s.y - 30, 'SHADOW TWIN ACTIVE', '#c084fc');
+              this.onEventFeed?.('SHADOW TWIN ACTIVE — FULL BED INCOME & AURA WHILE ROAMING', 'info');
+            } else {
+              this.spawnFloat(s.x, s.y - 30, 'LEFT BED', '#fbbf24');
+              this.onEventFeed?.('LEFT BED — INCOME REDUCED', 'warn');
+            }
           }
         }
         break;
@@ -1994,8 +2652,13 @@ export class GameEngine implements WorldView {
         }
         if (s.isPlayer) {
           this.audio.play('click');
-          this.spawnFloat(s.x, s.y - 30, 'LEFT BED', '#fbbf24');
-          this.onEventFeed?.('LEFT BED — INCOME REDUCED', 'warn');
+          if (this.hasPlayerContract('shadow_twin')) {
+            this.spawnFloat(s.x, s.y - 30, 'SHADOW TWIN ACTIVE', '#c084fc');
+            this.onEventFeed?.('SHADOW TWIN ACTIVE — FULL BED INCOME & AURA WHILE ROAMING', 'info');
+          } else {
+            this.spawnFloat(s.x, s.y - 30, 'LEFT BED', '#fbbf24');
+            this.onEventFeed?.('LEFT BED — INCOME REDUCED', 'warn');
+          }
           this.forceHudSync = true;
         }
         break;
@@ -2030,15 +2693,17 @@ export class GameEngine implements WorldView {
         if (!r && cmd.target !== 'gun') return;
         if (cmd.target === 'bed' && r) {
           const nb = Config.BEDS[r.bedLv + 1];
-          if (nb && s.cash >= nb.cost) {
-            s.cash -= nb.cost;
+          const bedCost = nb ? this.getRoomUpgradeCost(s, nb.cost) : 0;
+          if (nb && s.cash >= bedCost) {
+            s.cash -= bedCost;
             r.bedLv++;
             if (s.isPlayer) this.audio.play('build');
             this.spawnFloat(r.bed.x, r.bed.y - 24, `BED LV.${r.bedLv + 1}`, '#38bdf8');
           }
         } else if (cmd.target === 'door' && r) {
           const nd = Config.DOORS[r.doorLv + 1];
-          if (nd && !r.doorBroken && s.cash >= nd.cost) {
+          const doorCost = nd ? this.getRoomUpgradeCost(s, nd.cost) : 0;
+          if (nd && !r.doorBroken && s.cash >= doorCost) {
             const emeraldCost = nd.emeraldCost ?? 0;
             if (s.emeralds < emeraldCost) {
               if (s.isPlayer) {
@@ -2051,9 +2716,12 @@ export class GameEngine implements WorldView {
               }
               return;
             }
-            s.cash -= nd.cost;
+            s.cash -= doorCost;
             s.emeralds -= emeraldCost;
             r.doorLv++;
+            if (s.isPlayer) {
+              this.stats.doorUpgrades = (this.stats.doorUpgrades ?? 0) + 1;
+            }
             const mult = s.isPlayer ? this.getPlayerContractModifiers().doorHpMult : 1;
             const scaledHp = Math.max(1, Math.round(nd.hp * mult));
             r.doorMaxHp = scaledHp;
@@ -2063,7 +2731,8 @@ export class GameEngine implements WorldView {
           }
         } else if (cmd.target === 'repair' && r) {
           if (!r.doorBroken && r.doorHp < r.doorMaxHp) {
-            const rc = Math.max(10, Math.ceil((r.doorMaxHp - r.doorHp) * 0.08));
+            const baseRc = Math.max(10, Math.ceil((r.doorMaxHp - r.doorHp) * 0.08));
+            const rc = this.getRoomUpgradeCost(s, baseRc);
             if (s.cash >= rc) {
               s.cash -= rc;
               r.doorHp = r.doorMaxHp;
@@ -2074,9 +2743,34 @@ export class GameEngine implements WorldView {
         } else if (cmd.target === 'buildSlot' && r) {
           const sl = r.slots[cmd.slotIdx];
           if (sl && !sl.locked && !sl.building) {
+            if (
+              s.isPlayer &&
+              cmd.kind === 'turret' &&
+              this.hasPlayerContract('mercenary_guns')
+            ) {
+              let existingTurrets = 0;
+              for (let ti = 0; ti < r.slots.length; ti++) {
+                if (r.slots[ti].building?.kind === 'turret') existingTurrets++;
+              }
+              if (existingTurrets >= MERCENARY_GUNS_MAX_TURRETS) {
+                this.audio.play('click', 0.6);
+                this.spawnFloat(
+                  sl.x,
+                  sl.y - 18,
+                  `MAX ${MERCENARY_GUNS_MAX_TURRETS} TURRETS`,
+                  '#fb7185',
+                );
+                this.onEventFeed?.(
+                  `Mercenary Guns: Hard limit of ${MERCENARY_GUNS_MAX_TURRETS} Turrets per room!`,
+                  'warn',
+                );
+                return;
+              }
+            }
             const tb = getBuildingTable(cmd.kind);
-            if (s.cash >= tb[0].cost) {
-              s.cash -= tb[0].cost;
+            const buildCost = this.getRoomUpgradeCost(s, tb[0].cost);
+            if (s.cash >= buildCost) {
+              s.cash -= buildCost;
               sl.building = {
                 kind: cmd.kind,
                 lv: 0,
@@ -2116,7 +2810,8 @@ export class GameEngine implements WorldView {
           if (sl && !sl.locked && sl.building) {
             const tb = getBuildingTable(sl.building.kind);
             const nx = tb[sl.building.lv + 1];
-            if (nx && s.cash >= nx.cost) {
+            const upgradeCost = nx ? this.getRoomUpgradeCost(s, nx.cost) : 0;
+            if (nx && s.cash >= upgradeCost) {
               const emeraldCost = nx.emeraldCost ?? 0;
               if (s.emeralds < emeraldCost) {
                 if (s.isPlayer) {
@@ -2129,7 +2824,7 @@ export class GameEngine implements WorldView {
                 }
                 return;
               }
-              s.cash -= nx.cost;
+              s.cash -= upgradeCost;
               s.emeralds -= emeraldCost;
               sl.building.lv++;
               sl.building.buildAnim = 0.85;
@@ -2147,7 +2842,7 @@ export class GameEngine implements WorldView {
                 this.audio.play('click');
                 this.spawnFloat(s.x, s.y - 24, 'Need Emeralds', '#fbbf24');
                 this.onEventFeed?.(
-                  `Need ${emeraldCost} Emerald${emeraldCost > 1 ? 's' : ''} for Shotgun Lv.${s.gunLv + 1}`,
+                  `Need ${emeraldCost} Emerald${emeraldCost > 1 ? 's' : ''} for Weapon Lv.${s.gunLv + 1}`,
                   'warn',
                 );
               }
@@ -2157,7 +2852,7 @@ export class GameEngine implements WorldView {
             s.emeralds -= emeraldCost;
             s.gunLv++;
             if (s.isPlayer) this.audio.play('build');
-            this.spawnFloat(s.x, s.y - 24, `SHOTGUN LV.${s.gunLv}`, '#fbbf24');
+            this.spawnFloat(s.x, s.y - 24, `WEAPON LV.${s.gunLv}`, '#fbbf24');
           }
         }
         break;
@@ -2303,8 +2998,37 @@ export class GameEngine implements WorldView {
         this.firePlayerManualShot(s);
         break;
       }
+      case 'swapWeapon': {
+        if (swapSurvivorWeapon(this.combatCtx, s, cmd.slot) && s.isPlayer) {
+          const activeW = getActiveWeaponId(s, this.activeEquippedWeapon);
+          const permLv = this.matchWeaponMinLevels[activeW] ?? 1;
+          if (s.gunLv < permLv) s.gunLv = permLv;
+        }
+        break;
+      }
+      case 'equipWeapon': {
+        equipSurvivorWeaponSlot(this.combatCtx, s, cmd.slot, cmd.weaponId);
+        if (s.isPlayer) {
+          const activeW = getActiveWeaponId(s, this.activeEquippedWeapon);
+          const permLv = this.matchWeaponMinLevels[activeW] ?? 1;
+          if (s.gunLv < permLv) s.gunLv = permLv;
+        }
+        break;
+      }
+      case 'cycleWeapon': {
+        cycleSurvivorWeapon(this.combatCtx, s, cmd.slot);
+        if (s.isPlayer) {
+          const activeW = getActiveWeaponId(s, this.activeEquippedWeapon);
+          const permLv = this.matchWeaponMinLevels[activeW] ?? 1;
+          if (s.gunLv < permLv) s.gunLv = permLv;
+        }
+        break;
+      }
       case 'dodge': {
         if (s.isPlayer && s.isSleeping) return;
+        if (s.whipLatch) {
+          cancelWhipLatch(s);
+        }
         if (!this.triggerSurvivorDodge(s)) {
           // 120ms responsive input buffer so early taps right before cooldown finishes still fire crisply
           s.dodgeBufferT = DODGE_INPUT_BUFFER_SEC;
@@ -2326,9 +3050,31 @@ export class GameEngine implements WorldView {
             r.doorMaxHp = Math.max(1, Math.round(r.doorMaxHp * mult));
             r.doorHp = Math.max(1, Math.round(r.doorHp * mult));
           }
+          if (contract.id === 'contraband_junkie') {
+            const freeItem =
+              BM_POCKET_ITEMS[Math.floor(Math.random() * BM_POCKET_ITEMS.length)];
+            if (freeItem) {
+              const slots = ensurePocketSlots(s);
+              const targetSlot = slots[0] === null ? 0 : slots[1] === null ? 1 : 0;
+              slots[targetSlot] = freeItem.id;
+              this.spawnFloat(s.x, s.y - 48, `FREE ${freeItem.name.toUpperCase()}!`, freeItem.accent);
+              this.onEventFeed?.(
+                `Contraband Junkie: Started with free ${freeItem.name} in Pocket ${targetSlot + 1}!`,
+                'info',
+              );
+            }
+          } else if (contract.id === 'abyssal_poacher') {
+            if (this.isZone2Unlocked()) {
+              this.spawnZone2Encounter();
+            }
+          } else if (contract.id === 'phoenix_pact') {
+            s.maxHp = Math.max(1, Math.round(s.maxHp * 0.65));
+            s.hp = Math.min(s.hp, s.maxHp);
+          }
           this.audio.play('click');
           this.spawnFloat(s.x, s.y - 34, contract.name.toUpperCase(), '#fbbf24');
           this.onEventFeed?.(`Contract active: ${contract.name}`, 'info');
+          this.forceHudSync = true;
         } else {
           this.contractOffer.activeId = null;
         }
@@ -2600,7 +3346,34 @@ export class GameEngine implements WorldView {
   }
 
   applyDamageToForestCrate(crate: ForestCrate, amount: number, shooterId?: string): boolean {
-    return applyDamageToForestCrateSystem(this.woodsCtx, crate, amount, shooterId);
+    const pSurv = this.getPlayerSurvivor();
+    const isPlayerShot = Boolean(pSurv && shooterId === pSurv.id);
+    const hasGraveRobber = isPlayerShot && this.hasPlayerContract('grave_robber');
+    const hasAbyssalPoacher = this.hasPlayerContract('abyssal_poacher');
+    const fastHandsMult = isPlayerShot ? 1 + getTalentFastHandsBonusPct(this.activeTalents) : 1;
+    const scaledAmount = (hasGraveRobber ? amount * 2 : amount) * fastHandsMult;
+    const pickupsBefore = this.forestPickups.length;
+    if (hasGraveRobber) this.suppressCrateNoise = true;
+    let broke = false;
+    try {
+      broke = applyDamageToForestCrateSystem(this.woodsCtx, crate, scaledAmount, shooterId);
+    } finally {
+      if (hasGraveRobber) this.suppressCrateNoise = false;
+    }
+    if (broke && isPlayerShot) {
+      this.stats.forestCratesBroken = (this.stats.forestCratesBroken ?? 0) + 1;
+    }
+    if (this.forestPickups.length > pickupsBefore) {
+      for (let i = this.forestPickups.length - 1; i >= pickupsBefore; i--) {
+        const pk = this.forestPickups[i];
+        if (hasAbyssalPoacher && pk.kind === 'emerald') {
+          this.forestPickups.splice(i, 1);
+        } else if (hasGraveRobber && pk.kind === 'cash') {
+          pk.amount = Math.max(1, Math.round(pk.amount * 1.6));
+        }
+      }
+    }
+    return broke;
   }
 
   private isDoorBraceWindowActive(rm: Room): boolean {
@@ -2762,15 +3535,54 @@ export class GameEngine implements WorldView {
     kbY = 0,
     damageSource: 'turret' | 'gun' | 'other' = 'other',
   ): number {
-    return applyDamageToZombieSystem(
+    const wasAlive = z.alive && z.hp > 0;
+    const pickupsBefore = this.forestPickups.length;
+    const scaledAmount =
+      (z.bearTrapVulnT ?? 0) > 0 ? Math.round(amount * BM_BEAR_TRAP_VULN_MULT) : amount;
+    const dealt = applyDamageToZombieSystem(
       this.woodsCtx,
       z,
-      amount,
+      scaledAmount,
       shooterId,
       kbX,
       kbY,
       damageSource,
     );
+    if (this.hasPlayerContract('abyssal_poacher') && this.forestPickups.length > pickupsBefore) {
+      for (let i = this.forestPickups.length - 1; i >= pickupsBefore; i--) {
+        if (this.forestPickups[i].kind === 'emerald') {
+          this.forestPickups.splice(i, 1);
+        }
+      }
+    }
+    if (wasAlive && (!z.alive || z.hp <= 0)) {
+      const pSurv = this.getPlayerSurvivor();
+      const byPlayer = Boolean(pSurv && shooterId === pSurv.id);
+      if (byPlayer) {
+        this.stats.z1ZombiesKilled = (this.stats.z1ZombiesKilled ?? 0) + 1;
+        if (isEmeraldStalkerZombie(z)) {
+          this.stats.emeraldStalkersKilled = (this.stats.emeraldStalkersKilled ?? 0) + 1;
+        }
+        if (damageSource === 'gun') {
+          this.stats.handheldKills = (this.stats.handheldKills ?? 0) + 1;
+        }
+      }
+      if (
+        pSurv &&
+        pSurv.alive &&
+        byPlayer &&
+        this.hasPlayerContract('vampires_pact')
+      ) {
+        const before = pSurv.hp;
+        pSurv.hp = Math.min(pSurv.maxHp, pSurv.hp + 18);
+        const healed = Math.round(pSurv.hp - before);
+        if (healed > 0) {
+          this.spawnFloat(pSurv.x, pSurv.y - 30, `+${healed} HP`, '#fb7185');
+          this.spawnParticles(pSurv.x, pSurv.y - 8, '#fb7185', 6, 62);
+        }
+      }
+    }
+    return dealt;
   }
 
   /**
@@ -2782,7 +3594,22 @@ export class GameEngine implements WorldView {
     fromPlayer: boolean,
     opts?: MonsterDamageOpts,
   ): number {
-    return applyDamageToMonsterSystem(this.combatCtx, amount, fromPlayer, opts);
+    const wasAlive = Boolean(this.monster && this.monster.hp > 0);
+    const scaledAmount =
+      this.monster && (this.monster.bearTrapVulnT ?? 0) > 0
+        ? Math.round(amount * BM_BEAR_TRAP_VULN_MULT)
+        : amount;
+    const dealt = applyDamageToMonsterSystem(this.combatCtx, scaledAmount, fromPlayer, opts);
+    if (fromPlayer && dealt > 0) {
+      this.stats.bossDmg = (this.stats.bossDmg ?? 0) + dealt;
+    }
+    if (wasAlive && this.monster && this.monster.hp <= 0) {
+      this.stats.bossKilled = true;
+      if (fromPlayer && opts?.fromFirearm) {
+        this.stats.handheldKills = (this.stats.handheldKills ?? 0) + 1;
+      }
+    }
+    return dealt;
   }
 
   private checkMonsterHpThresholdSpoils(m: Monster): void {
@@ -2860,11 +3687,11 @@ export class GameEngine implements WorldView {
 
       if (cmd.woundedEscapeActive && !prevWounded) {
         this.audio.play('monsterWounded', Math.max(0.45, prox));
-        this.spawnFloat(m.x, m.y - 36, 'WOUNDED — RETREATING!', '#f43f5e');
+        this.spawnFloat(m.x, m.y - 36, 'CRIPPLED CRAWL — RETREATING!', '#f43f5e');
         if (!this.monsterWoundedBannerSent) {
           this.monsterWoundedBannerSent = true;
           this.onEventFeed?.(
-            'Monster is WOUNDED and limping toward the Hell Zone — hunt it down!',
+            `${m.name} is CRIPPLED (<8% HP) and crawling toward the Hell Zone — finish it or stay safe!`,
             'warn',
           );
         }
@@ -2891,48 +3718,9 @@ export class GameEngine implements WorldView {
       this.spawnFloat(m.x, m.y - 34, 'HISS!', '#fb7185');
       this.onEventFeed?.(`${m.name} hissed and broke off the assault!`, 'info');
     } else if (cmd.type === 'useSkill' && this.phase !== 'PREP') {
-      if (cmd.skill === 'roar' && m.skills.roar.cd <= 0) {
-        m.skills.roar.cd = Config.SKILLS.roar.cd;
-        m.roarT = 0.55;
-        this.audio.play('roar');
-        this.shake = 10;
-        this.hitstopTimer = Math.max(this.hitstopTimer, 0.04);
-        this.shockwaves.push({
-          x: m.x,
-          y: m.y,
-          r: 14,
-          maxR: Config.SKILLS.roar.r,
-          col: '#f43f5e',
-          a: 0.92,
-        });
-        let stunnedCount = 0;
-        let blockedAnyRoom = false;
-        for (const rm of this.rooms) {
-          const braced = Boolean(rm.doorBraceArmed || (rm.doorBraceFlash ?? 0) > 0);
-          let roomBlocked = false;
-          for (const sl of rm.slots) {
-            if (
-              sl.building &&
-              (sl.building.kind === 'turret' || sl.building.kind === 'frost') &&
-              Math.hypot(sl.x - m.x, sl.y - m.y) <= Config.SKILLS.roar.r
-            ) {
-              if (braced) {
-                roomBlocked = true;
-              } else {
-                sl.building.stun = Config.SKILLS.roar.stun;
-                stunnedCount++;
-              }
-            }
-          }
-          if (roomBlocked) {
-            blockedAnyRoom = true;
-            this.spawnParticles(rm.door.x, rm.door.y - 8, '#38bdf8', 10, 95);
-            this.spawnFloat(rm.door.x, rm.door.y - 26, 'BRACED! STUN BLOCKED', '#38bdf8');
-          }
-        }
-        if (stunnedCount > 0 || !blockedAnyRoom) {
-          this.spawnFloat(m.x, m.y - 34, 'ROAR! TURRETS STUNNED', '#fb7185');
-        }
+      if (cmd.skill === 'roar') {
+        // Boss roar / equipment power-disable skill is temporarily disabled
+        return;
       } else if (cmd.skill === 'frenzy' && m.skills.frenzy.cd <= 0) {
         m.skills.frenzy.cd = Config.SKILLS.frenzy.cd;
         m.skills.frenzy.act = Config.SKILLS.frenzy.dur;
@@ -3009,18 +3797,7 @@ export class GameEngine implements WorldView {
     m.blackoutT = 10;
     m.blackoutCd = 35;
     m.roarT = Math.max(m.roarT, 0.45);
-    if (m.evolutions.includes('emp_roar')) {
-      for (let ri = 0; ri < this.rooms.length; ri++) {
-        const rm = this.rooms[ri];
-        for (let si = 0; si < rm.slots.length; si++) {
-          const b = rm.slots[si].building;
-          if (b && b.kind === 'turret') {
-            b.stun = Math.max(b.stun, 4.0);
-          }
-        }
-      }
-      this.spawnFloat(m.x, m.y - 54, 'EMP ROAR! TURRETS DISABLED 4s', '#38bdf8');
-    }
+    // Note: emp_roar turret power-disable is temporarily disabled alongside Boss Roar
     this.audio.play('roar', m.isPlayer ? 1.0 : 0.85);
     this.shake = Math.max(this.shake, 7.5);
     this.shockwaves.push({
@@ -3038,6 +3815,10 @@ export class GameEngine implements WorldView {
 
   private eliminateSurvivor(s: Survivor, deathMessage: string): void {
     if (!s.alive) return;
+    if (s.isPlayer && this.tryTriggerPhoenixSave('lethal_hit')) return;
+    if (s.isPlayer) {
+      this.syncPlayerEmeraldTracking();
+    }
     s.alive = false;
     s.state = 'DEAD';
 
@@ -3066,9 +3847,17 @@ export class GameEngine implements WorldView {
       }
     }
     const spillCash = Math.max(40, Math.floor(s.cash)) + scrapCash;
-    const spillEmeralds = Math.max(0, Math.floor(s.emeralds));
+    const totalEmeralds = Math.max(0, Math.floor(s.emeralds));
+    const savedInPouch =
+      s.isPlayer && this.safePouchActive
+        ? Math.min(2, this.playerLootedEmeralds, totalEmeralds)
+        : 0;
+    const spillEmeralds = Math.max(0, totalEmeralds - savedInPouch);
     s.cash = 0;
-    s.emeralds = 0;
+    s.emeralds = savedInPouch;
+    if (s.isPlayer) {
+      this.prevTrackedPlayerEmeralds = savedInPouch;
+    }
 
     if (!s.isPlayer && rm) {
       const pileOffsets: Array<[number, number]> = [
@@ -3226,7 +4015,17 @@ export class GameEngine implements WorldView {
   }
 
   private triggerSurvivorDodge(s: Survivor): boolean {
-    return triggerSurvivorDodgeSystem(this.combatCtx, s);
+    const triggered = triggerSurvivorDodgeSystem(this.combatCtx, s);
+    if (triggered) {
+      const talentCdMult = s.isPlayer ? getTalentQuickReflexesCdMult(this.activeTalents) : 1;
+      const syringeCdMult = (s.syringeBuffT ?? 0) > 0 ? BM_SYRINGE_DODGE_CD_MULT : 1;
+      const totalCdMult = talentCdMult * syringeCdMult;
+      if (totalCdMult !== 1) {
+        s.dodgeCd = (s.dodgeCd ?? SURVIVOR_DODGE_CD) * totalCdMult;
+        s.dodgeMaxCd = (s.dodgeMaxCd ?? SURVIVOR_DODGE_CD) * totalCdMult;
+      }
+    }
+    return triggered;
   }
 
   private triggerMonsterDodge(m: Monster): void {
@@ -3606,6 +4405,7 @@ export class GameEngine implements WorldView {
     this.audio.updateProximity(dt, prox, this.phase === 'NIGHT', true);
 
     this.updateSurvivors(simDt);
+    updateZombieBurns(this.combatCtx, simDt);
     if (this.directorPeakWaveCd > 0) {
       this.directorPeakWaveCd = Math.max(0, this.directorPeakWaveCd - simDt);
     }
@@ -3622,9 +4422,11 @@ export class GameEngine implements WorldView {
     }
     this.prevDirectorSurge = directorSurgeNow;
     this.updateWoods(simDt);
+    this.updateZone2(simDt);
     this.updateDeathEmeraldDrops(simDt);
     this.updateSupplyDropAndRuinLoot(simDt);
     this.updateRooms(simDt);
+    const bmHooks = this.getBlackMarketHooks();
     const baitActivated = updateBloodBaitSystem(
       simDt,
       this.bloodBaitOrbs,
@@ -3632,8 +4434,9 @@ export class GameEngine implements WorldView {
       this.monster,
       this.rooms,
       this.survivors,
-      this.getBlackMarketHooks(),
+      bmHooks,
     );
+    updateBlackMarketConsumables(simDt, bmHooks);
     if (baitActivated) {
       this.baitNavCache.path = [];
       this.baitNavCache.roomId = null;
@@ -3656,7 +4459,9 @@ export class GameEngine implements WorldView {
       this.hasMonsterSkill('infernal_feast'),
       this.hellZoneHooks,
     );
+    resolveZone2CombatInteractions(this.zone2Ctx, simDt);
     this.updateProjectiles(simDt);
+    this.syncPlayerEmeraldTracking();
 
     if (this.monster && this.monster.hp <= 0) {
       this.endMatch('survivors', 'The monster was defeated! You survived the night.');
@@ -3672,6 +4477,20 @@ export class GameEngine implements WorldView {
         this.endMatch('monster', 'All survivors were eliminated.');
       }
     }
+  }
+
+  private syncPlayerEmeraldTracking(): void {
+    const pSurv = this.getPlayerSurvivor();
+    if (!pSurv || !pSurv.alive) return;
+    const cur = Math.max(0, Math.floor(pSurv.emeralds));
+    if (cur > this.prevTrackedPlayerEmeralds) {
+      this.playerLootedEmeralds += cur - this.prevTrackedPlayerEmeralds;
+    } else if (cur < this.prevTrackedPlayerEmeralds) {
+      if (cur < this.playerLootedEmeralds) {
+        this.playerLootedEmeralds = cur;
+      }
+    }
+    this.prevTrackedPlayerEmeralds = cur;
   }
 
   private activateNightEvent(id: NightEventId): void {
@@ -3708,8 +4527,8 @@ export class GameEngine implements WorldView {
       if (!rm) continue;
 
       if (!rm.blackMarketRepaired) {
-        if (s.cash >= Config.BLACK_MARKET_REPAIR_COST + 80 && Math.random() < 0.45) {
-          this.dispatch(s.id, { type: 'repairBlackMarket' });
+        if (s.cash >= getBlackMarketUnlockCost(1) + 80 && Math.random() < 0.45) {
+          this.dispatch(s.id, { type: 'unlockBlackMarket' });
         }
         continue;
       }
@@ -3752,6 +4571,12 @@ export class GameEngine implements WorldView {
   }
 
   private updateSurvivors(dt: number): void {
+    if (this.bedOverdriveT > 0) {
+      this.bedOverdriveT = Math.max(0, this.bedOverdriveT - dt);
+    }
+    if (this.phantomMistimedVulnT > 0) {
+      this.phantomMistimedVulnT = Math.max(0, this.phantomMistimedVulnT - dt);
+    }
     const m = this.monster;
     for (let si = 0; si < this.survivors.length; si++) {
       const s = this.survivors[si];
@@ -3790,10 +4615,24 @@ export class GameEngine implements WorldView {
       if ((s.glanceT ?? 0) > 0) s.glanceT = Math.max(0, (s.glanceT ?? 0) - dt);
       if ((s.dodgeCd ?? 0) > 0) s.dodgeCd = Math.max(0, (s.dodgeCd ?? 0) - dt);
       if ((s.dodgeIframeT ?? 0) > 0) s.dodgeIframeT = Math.max(0, (s.dodgeIframeT ?? 0) - dt);
+      if (s.isPlayer && this.phantomDodgeTracking && (s.dodgeIframeT ?? 0) <= 0) {
+        this.phantomDodgeTracking = false;
+        if (!this.phantomDodgePerfectThisRoll) {
+          this.phantomMistimedVulnT = 1.5;
+          this.spawnFloat(s.x, s.y - 30, 'MISTIMED! +35% DMG', '#fb7185');
+        }
+        this.phantomDodgePerfectThisRoll = false;
+      }
       if ((s.perfectBuffT ?? 0) > 0) s.perfectBuffT = Math.max(0, (s.perfectBuffT ?? 0) - dt);
       if ((s.perfectFlashT ?? 0) > 0) s.perfectFlashT = Math.max(0, (s.perfectFlashT ?? 0) - dt);
       if ((s.wardSpeedT ?? 0) > 0) s.wardSpeedT = Math.max(0, (s.wardSpeedT ?? 0) - dt);
       if ((s.gateCreakCdT ?? 0) > 0) s.gateCreakCdT = Math.max(0, (s.gateCreakCdT ?? 0) - dt);
+      if ((s.lanternVisionShrinkT ?? 0) > 0) {
+        s.lanternVisionShrinkT = Math.max(0, (s.lanternVisionShrinkT ?? 0) - dt);
+      }
+      if ((s.mireSlowT ?? 0) > 0) {
+        s.mireSlowT = Math.max(0, (s.mireSlowT ?? 0) - dt);
+      }
       if ((s.dodgeBufferT ?? 0) > 0) {
         s.dodgeBufferT = Math.max(0, (s.dodgeBufferT ?? 0) - dt);
         this.triggerSurvivorDodge(s);
@@ -3814,6 +4653,16 @@ export class GameEngine implements WorldView {
         : Math.min(s.speed, SURVIVOR_BASE_SPEED);
       const perfectSpeedMult = (s.perfectBuffT ?? 0) > 0 ? PERFECT_DODGE_SPEED_MULT : 1;
       const wardSpeedMult = (s.wardSpeedT ?? 0) > 0 ? 1.15 : 1;
+      const syringeSpeedMult = (s.syringeBuffT ?? 0) > 0 ? BM_SYRINGE_SPEED_MULT : 1;
+      const mireSlowMult = (s.mireSlowT ?? 0) > 0 ? 0.58 : 1;
+      const executionerSpeedMult =
+        s.isPlayer &&
+        this.hasPlayerContract('executioners_oath') &&
+        m &&
+        m.hp > 0 &&
+        m.hp / Math.max(1, m.maxHp) < 0.3
+          ? 1.25
+          : 1;
       const inForestNow = isPointInForest(s.x, s.y);
       const rawMoveSpeed =
         (inForestNow
@@ -3821,7 +4670,10 @@ export class GameEngine implements WorldView {
           : baseSpeed * this.hellZone.getSurvivorSpeedMultiplier(s.x, s.y)) *
         this.monsterRaceEngine.getSurvivorSpeedMultiplier(s.id) *
         perfectSpeedMult *
-        wardSpeedMult;
+        wardSpeedMult *
+        syringeSpeedMult *
+        mireSlowMult *
+        executionerSpeedMult;
       const glanceDip = !s.isPlayer && (s.glanceT ?? 0) > 0 ? 0.88 : 1;
       const moveSpeed = s.isPlayer
         ? rawMoveSpeed
@@ -3854,7 +4706,7 @@ export class GameEngine implements WorldView {
             col: (s.perfectBuffT ?? 0) > 0 ? '#fde047' : '#38bdf8',
           });
         }
-      } else if (s.stunT > 0) {
+      } else if (s.stunT > 0 || (s.whipLatch && Math.hypot(s.vx, s.vy) <= 0.12)) {
         s.vx = 0;
         s.vy = 0;
         s.moveVelX = 0;
@@ -4090,6 +4942,7 @@ export class GameEngine implements WorldView {
         }
         if (
           s.isPlayer &&
+          !this.hasPlayerContract('shadow_walker') &&
           !this.isSafelyInLockedRoom(s) &&
           speedNow >= baseSpeed * 0.65 &&
           (this.stepRippleT.get(s.id) ?? 0) <= 0
@@ -4103,7 +4956,17 @@ export class GameEngine implements WorldView {
         s.state = 'IDLE';
       }
 
-      // Economy + Rising +$X Gold Floats while Resting in Bed
+      // Gentle Bed HP Regeneration while sleeping (disabled completely by Vampire's Pact)
+      if (
+        s.isSleeping &&
+        s.hp < s.maxHp &&
+        !(s.isPlayer && this.hasPlayerContract('vampires_pact'))
+      ) {
+        const deepSleepMult = s.isPlayer ? getTalentDeepSleepMult(this.activeTalents) : 1;
+        s.hp = Math.min(s.maxHp, s.hp + 4 * deepSleepMult * dt);
+      }
+
+      // Economy + Rising +$X Gold Floats while Resting in Bed (or roaming with Shadow Twin)
       if (s.roomId !== null) {
         const rate = this.getIncomeRate(s);
         const earnedDt = rate * dt;
@@ -4114,29 +4977,47 @@ export class GameEngine implements WorldView {
           s.incAcc -= whole;
           if (s.isPlayer) this.stats.cash += whole;
         }
-        if (s.isSleeping) {
+        const bedPopupActive =
+          s.isSleeping || (s.isPlayer && this.hasPlayerContract('shadow_twin'));
+        if (bedPopupActive) {
           const bloodMoonIncMult =
             this.nightEvent?.id === 'blood_moon' && this.nightEvent.timer > 0 ? 2 : 1;
+          const graveRobberMin1Mult =
+            s.isPlayer &&
+            this.hasPlayerContract('grave_robber') &&
+            this.stats.time < 60
+              ? 0.5
+              : 1;
           const bedInc =
-            Config.BEDS[this.rooms[s.roomId].bedLv].inc *
+            getEffectiveBedIncome(this.roomDefenseCtx, s, this.rooms[s.roomId].bedLv) *
             (s.isPlayer ? this.getPlayerContractModifiers().incomeMult : 1) *
-            bloodMoonIncMult;
-          s.incomePopAcc += bedInc * dt;
-          s.incomePopT += dt;
-          if (s.incomePopT >= 1.25 && s.incomePopAcc >= 1) {
-            const popVal = Math.round(s.incomePopAcc);
-            s.incomePopAcc = 0;
-            s.incomePopT = 0;
+            bloodMoonIncMult *
+            graveRobberMin1Mult;
+          if (bedInc > 0) {
             if (s.isPlayer) {
-              const bedPos = this.rooms[s.roomId].bed;
-              this.spawnFloat(
-                bedPos.x + (Math.random() - 0.5) * 14,
-                bedPos.y - 26,
-                `+$${popVal}`,
-                '#facc15',
-              );
-              this.spawnParticles(bedPos.x, bedPos.y - 10, '#fde047', 2, 26);
+              this.playerBedCashAcc += bedInc * dt;
+              this.stats.bedCashEarned = Math.floor(this.playerBedCashAcc);
             }
+            s.incomePopAcc += bedInc * dt;
+            s.incomePopT += dt;
+            if (s.incomePopT >= 1.25 && s.incomePopAcc >= 1) {
+              const popVal = Math.round(s.incomePopAcc);
+              s.incomePopAcc = 0;
+              s.incomePopT = 0;
+              if (s.isPlayer) {
+                const bedPos = this.rooms[s.roomId].bed;
+                this.spawnFloat(
+                  bedPos.x + (Math.random() - 0.5) * 14,
+                  bedPos.y - 26,
+                  `+$${popVal}`,
+                  '#facc15',
+                );
+                this.spawnParticles(bedPos.x, bedPos.y - 10, '#fde047', 2, 26);
+              }
+            }
+          } else {
+            s.incomePopT = 0;
+            s.incomePopAcc = 0;
           }
         } else {
           s.incomePopT = 0;
@@ -4144,28 +5025,35 @@ export class GameEngine implements WorldView {
         }
       }
 
-      // Auto-Fire (default AUTO mode) or Continuous Hold-to-Fire (MANUAL mode)
-      if (s.isPlayer && s.shootCd <= 0) {
-        if (this.playerAutoFire) {
-          if (s.gunLv > 0) {
-            if (
-              this.inOwnRoom(s) &&
-              ((this.phase === 'NIGHT' && m && m.hp > 0) ||
-                (this.phase !== 'PREP' && this.raidZombies.size > 0))
+      // Continuous Weapon Systems (Weapon Lock, Barbed Whip Latch Ramp, Flamethrower $15/s Cone)
+      if (s.isPlayer) {
+        const autoCombatAllowed =
+          this.playerAutoFire &&
+          ((this.inOwnRoom(s) &&
+            ((this.phase === 'NIGHT' && Boolean(m && m.hp > 0)) ||
+              (this.phase !== 'PREP' && this.raidZombies.size > 0))) ||
+            (!s.isSleeping && !this.inOwnRoom(s)));
+        const wantsManual = !this.playerAutoFire && this.manualFireHeld;
+        updateSurvivorWeaponSystems(this.combatCtx, s, dt, autoCombatAllowed, wantsManual);
+
+        const activeWeapon = getActiveWeaponId(s, this.activeEquippedWeapon);
+        // Discrete-shot weapons (Pistol, Shotgun, Rifle, Devil's Roulette) & Barbed Whip initial latch
+        if (activeWeapon !== 'flamethrower' && (s.weaponLockT ?? 0) <= 0 && s.shootCd <= 0) {
+          if (this.playerAutoFire) {
+            if (s.gunLv > 0 || s.weaponSlots) {
+              if (autoCombatAllowed) {
+                this.tryFireShotgun(s, false);
+              }
+            } else if (
+              !s.isSleeping &&
+              !this.inOwnRoom(s) &&
+              (isPointInForest(s.x, s.y) || this.findNearestUnclaimedProp(s.x, s.y, 145) !== null)
             ) {
-              this.tryFireShotgun(s, false);
-            } else if (!s.isSleeping && !this.inOwnRoom(s)) {
-              this.tryFireShotgun(s, false);
+              this.tryFireStandardCrateShot(s, false);
             }
-          } else if (
-            !s.isSleeping &&
-            !this.inOwnRoom(s) &&
-            (isPointInForest(s.x, s.y) || this.findNearestUnclaimedProp(s.x, s.y, 145) !== null)
-          ) {
-            this.tryFireStandardCrateShot(s, false);
+          } else if (this.manualFireHeld) {
+            this.firePlayerManualShot(s);
           }
-        } else if (this.manualFireHeld) {
-          this.firePlayerManualShot(s);
         }
       }
     }
@@ -4177,7 +5065,103 @@ export class GameEngine implements WorldView {
    * - Lightweight direct-steering Woodland Zombies (Crawlers, hard-capped <= 8, zero heavy A*)
    */
   private updateWoods(dt: number): void {
+    const pSurv = this.getPlayerSurvivor();
+    const hasShrineAddict = this.hasPlayerContract('shrine_addict');
+    const shrineChannelMult =
+      (hasShrineAddict ? 2 : 1) * (1 + getTalentFastHandsBonusPct(this.activeTalents));
+    const shrineWasLit: boolean[] = new Array(this.forestShrines.length);
+    for (let i = 0; i < this.forestShrines.length; i++) {
+      const sh = this.forestShrines[i];
+      shrineWasLit[i] = sh.litT > 0;
+      if (
+        shrineChannelMult > 1 &&
+        pSurv &&
+        pSurv.alive &&
+        sh.litT <= 0 &&
+        sh.cooldownT <= 0 &&
+        Math.hypot(pSurv.x - sh.x, pSurv.y - sh.y) <= sh.radius + 16
+      ) {
+        sh.channelT += dt * (shrineChannelMult - 1);
+      }
+    }
+
+    const playerHpBefore = pSurv && pSurv.alive ? pSurv.hp : 0;
+    const pRoom = pSurv && pSurv.roomId !== null ? this.rooms[pSurv.roomId] : null;
+    const doorLvBefore = pRoom ? pRoom.doorLv : 0;
+    const doorBrokenBefore = pRoom ? pRoom.doorBroken : true;
+
     updateWoodsSystem(this.woodsCtx, dt);
+
+    if (pRoom && pRoom.doorLv > doorLvBefore) {
+      this.stats.doorUpgrades = (this.stats.doorUpgrades ?? 0) + (pRoom.doorLv - doorLvBefore);
+    }
+
+    if (pSurv && pSurv.alive) {
+      for (let i = 0; i < this.forestShrines.length; i++) {
+        const sh = this.forestShrines[i];
+        if (!shrineWasLit[i] && sh.litT > 0 && Math.hypot(pSurv.x - sh.x, pSurv.y - sh.y) <= sh.radius + 48) {
+          this.stats.shrinesLit = (this.stats.shrinesLit ?? 0) + 1;
+          if (hasShrineAddict) {
+            this.bedOverdriveT = Math.max(this.bedOverdriveT, 50);
+            pSurv.hp = pSurv.maxHp;
+            this.spawnParticles(pSurv.x, pSurv.y - 10, '#fbbf24', 14, 105);
+            this.spawnFloat(pSurv.x, pSurv.y - 36, 'OVERDRIVE 50s + FULL HEAL!', '#fde047');
+            this.onEventFeed?.(
+              'Shrine Addict: Bed Overdrive 3x (50s) + Full Heal!',
+              'info',
+            );
+          } else {
+            this.bedOverdriveT = Math.max(this.bedOverdriveT, 35);
+            this.spawnFloat(pSurv.x, pSurv.y - 34, 'BED OVERDRIVE 35s!', '#fde047');
+          }
+          this.forceHudSync = true;
+        }
+      }
+
+      // Phantom Step mistimed dodge +35% damage taken on woodland zombie strikes
+      if (this.phantomMistimedVulnT > 0 && pSurv.hp < playerHpBefore) {
+        const lost = playerHpBefore - pSurv.hp;
+        const extraDmg = Math.max(1, Math.round(lost * 0.35));
+        pSurv.hp = Math.max(0, pSurv.hp - extraDmg);
+        if (pSurv.hp <= 0) {
+          if (!this.tryTriggerPhoenixSave('lethal_hit')) {
+            this.eliminateSurvivor(pSurv, 'You were torn apart by Woodland Zombies.');
+          }
+        }
+      }
+    }
+
+    if (pRoom && !doorBrokenBefore && pRoom.doorBroken) {
+      this.tryTriggerPhoenixSave('door_breach');
+    }
+  }
+
+  spawnZone2Encounter(rng?: () => number): Zone2Monster[] {
+    const spawned = spawnZone2EncounterSystem(this.zone2Ctx, rng);
+    if (this.hasAbyssalPoacherContract()) {
+      for (let i = 0; i < spawned.length; i++) {
+        const zm = spawned[i];
+        zm.maxHp = Math.max(1, Math.round(zm.maxHp * 0.75));
+        zm.hp = Math.min(zm.hp, zm.maxHp);
+        zm.rewardEmeraldsMin += 2;
+        zm.rewardEmeraldsMax += 2;
+      }
+    }
+    return spawned;
+  }
+
+  applyDamageToZone2Monster(
+    m: Zone2Monster,
+    amount: number,
+    shooterId?: string,
+    kbX = 0,
+    kbY = 0,
+  ): number {
+    return applyDamageToZone2MonsterSystem(this.zone2Ctx, m, amount, shooterId, kbX, kbY);
+  }
+
+  private updateZone2(dt: number): void {
+    updateZone2System(this.zone2Ctx, dt);
   }
 
   private resolveZombieClubStrike(z: WoodlandZombie, doorRm: Room | null): void {
@@ -4367,7 +5351,12 @@ export class GameEngine implements WorldView {
               const rm = s.roomId !== null ? this.rooms[s.roomId] : null;
               let upgraded = false;
               if (rm && !rm.doorBroken && rm.doorLv < Config.DOORS.length - 1) {
+                const prevDoorLv = rm.doorLv;
                 rm.doorLv = Math.min(Config.DOORS.length - 1, rm.doorLv + 2);
+                if (s.isPlayer && rm.doorLv > prevDoorLv) {
+                  this.stats.doorUpgrades =
+                    (this.stats.doorUpgrades ?? 0) + (rm.doorLv - prevDoorLv);
+                }
                 const nd = Config.DOORS[rm.doorLv];
                 const mult = s.isPlayer ? this.getPlayerContractModifiers().doorHpMult : 1;
                 const scaledHp = Math.max(1, Math.round(nd.hp * mult));
@@ -4657,21 +5646,48 @@ export class GameEngine implements WorldView {
       }
     }
 
+    const monsterHpRatio = m.maxHp > 0 ? m.hp / m.maxHp : 1;
+    const isCrippledCrawl = Boolean(
+      m.woundedEscapeActive || (m.maxHp > 0 && monsterHpRatio < MONSTER_CRIPPLED_CRAWL_HP_PCT),
+    );
+    const isLastStand =
+      this.phase === 'NIGHT' &&
+      !isCrippledCrawl &&
+      monsterHpRatio < MONSTER_LAST_STAND_HP_PCT &&
+      monsterHpRatio >= MONSTER_CRIPPLED_CRAWL_HP_PCT;
+
+    if (isLastStand && !this.monsterLastStandSent) {
+      this.monsterLastStandSent = true;
+      const prox = Math.max(0.45, this.getMonsterThreatProximity());
+      this.audio.play('roar', prox);
+      this.spawnParticles(m.x, m.y - 12, '#f43f5e', 14, 115);
+      this.spawnFloat(m.x, m.y - 38, 'LAST STAND — ENRAGED!', '#f43f5e');
+      this.onEventFeed?.(
+        `${m.name} enters LAST STAND (<30% HP) — enraged and refusing to retreat!`,
+        'danger',
+      );
+    } else if (monsterHpRatio >= 0.35) {
+      this.monsterLastStandSent = false;
+    }
+
     // AI Monster Night Overrides: Auto-Draft Skills, Bloodline Abilities, Blackout, Phantom Step, Blood Bait
     if (this.phase === 'NIGHT') {
       if (!m.isPlayer && this.monsterSkillEngine.activeDraft) {
-        const opts = this.monsterSkillEngine.activeDraft.options;
+        const rawOpts = this.monsterSkillEngine.activeDraft.options;
+        const opts = rawOpts.filter((id) => id !== 'hellfire_emp');
         if (opts.length > 0) {
           const pick = opts[Math.random() < 0.5 ? 0 : opts.length - 1];
           const replaceId = this.monsterSkillEngine.activeDraft.requiresReplace
             ? this.monsterSkillEngine.slottedSkills[0]
             : undefined;
           this.selectMonsterDraftSkill(pick, replaceId);
+        } else if (rawOpts.length > 0) {
+          this.skipMonsterDraft();
         }
       }
       if (
         !m.isPlayer &&
-        !m.woundedEscapeActive &&
+        !isCrippledCrawl &&
         !this.hellZone.isInside(m.x, m.y) &&
         this.monsterRaceEngine.mana >= 30 &&
         Math.random() < dt * 0.45
@@ -4686,6 +5702,7 @@ export class GameEngine implements WorldView {
       if (this.distantGrowlCd > 0) this.distantGrowlCd = Math.max(0, this.distantGrowlCd - dt);
       if (
         !m.isPlayer &&
+        !isCrippledCrawl &&
         m.evolutions.includes('phantom_step') &&
         m.phantomStepCd <= 0 &&
         m.phantomStepT <= 0
@@ -4710,16 +5727,26 @@ export class GameEngine implements WorldView {
           this.triggerMonsterPhantomStep();
         }
       }
-      const baitSteered = steerMonsterToBaitedRoom(
+      const decoySteered = steerMonsterToSoundDecoy(
         dt,
         m,
+        this.activeSoundDecoys,
         this.rooms,
-        this.survivors,
-        this.bloodBait,
         this.nav,
-        this.baitNavCache,
+        this.decoyNavCache,
       );
-      if (!baitSteered && !m.isPlayer && !m.hunterChaseActive) {
+      const baitSteered = decoySteered
+        ? false
+        : steerMonsterToBaitedRoom(
+            dt,
+            m,
+            this.rooms,
+            this.survivors,
+            this.bloodBait,
+            this.nav,
+            this.baitNavCache,
+          );
+      if (!decoySteered && !baitSteered && !m.isPlayer && !m.hunterChaseActive) {
         // Pursue active Mimic Crate Siren Beacon if any survivor is revealed
         let sirenSurvivor: Survivor | null = null;
         for (let si = 0; si < this.survivors.length; si++) {
@@ -4796,36 +5823,47 @@ export class GameEngine implements WorldView {
     }
 
     const perfectSpdMult = (m.perfectBuffT ?? 0) > 0 ? PERFECT_DODGE_SPEED_MULT : 1;
-    // Wounded Escape visible limp: slightly slower with rhythmic limp cadence so bold players can chase it down
-    const woundedLimpMult = m.woundedEscapeActive
-      ? MONSTER_WOUNDED_SPEED_MULT * (0.91 + 0.14 * Math.abs(Math.sin(m.walkPhase * 1.4)))
-      : 1;
     const isSurging =
-      this.monsterRaceEngine.isPhysicallySurging() ||
-      this.monsterSkillEngine.isPhysicallyDashing();
-    const isBursting = isSurging || m.skills.dash.act > 0 || m.phantomStepT > 0;
-    const rawSpd =
-      m.speed *
-      sawtoothMult *
-      trapStalkerMult *
-      phantomStepMult *
-      bloodMoonMult *
-      hunterMult *
-      perfectSpdMult *
-      woundedLimpMult *
-      this.monsterSkillEngine.getMoveSpeedMultiplier(m.y) *
-      this.monsterRaceEngine.getMoveSpeedMultiplier() *
-      (m.skills.frenzy.act > 0 ? 1.22 : 1) *
-      (m.skills.dash.act > 0 ? 1.58 : 1) *
-      slowMoveMult *
-      windupMoveMult;
+      !isCrippledCrawl &&
+      (this.monsterRaceEngine.isPhysicallySurging() ||
+        this.monsterSkillEngine.isPhysicallyDashing());
+    const isBursting = !isCrippledCrawl && (isSurging || m.skills.dash.act > 0 || m.phantomStepT > 0);
+    // Crippled Crawl (<8% HP): strict turtle-speed (~35% normal speed) crawl toward Hell Zone
+    // ignoring burst/frenzy/sawtooth multipliers so players face a genuine chase-vs-safety choice.
+    const rawSpd = isCrippledCrawl
+      ? m.speed *
+        MONSTER_CRIPPLED_CRAWL_SPEED_MULT *
+        (0.92 + 0.14 * Math.abs(Math.sin(m.walkPhase * 1.4))) *
+        slowMoveMult
+      : m.speed *
+        sawtoothMult *
+        trapStalkerMult *
+        phantomStepMult *
+        bloodMoonMult *
+        hunterMult *
+        perfectSpdMult *
+        (isLastStand ? 1.08 : 1) *
+        this.monsterSkillEngine.getMoveSpeedMultiplier(m.y) *
+        this.monsterRaceEngine.getMoveSpeedMultiplier() *
+        (m.skills.frenzy.act > 0 ? 1.22 : 1) *
+        (m.skills.dash.act > 0 ? 1.58 : 1) *
+        slowMoveMult *
+        windupMoveMult;
     // Hard velocity ceiling prevents stacked multipliers from ever looking like a teleport
-    const maxAllowedSpd = m.speed * (isBursting ? 2.15 : 1.62);
+    const maxAllowedSpd = isCrippledCrawl
+      ? m.speed * (MONSTER_CRIPPLED_CRAWL_SPEED_MULT * 1.15)
+      : m.speed * (isBursting ? 2.15 : 1.62);
     const spd = Math.min(rawSpd, maxAllowedSpd);
     const prevX = m.x;
     const prevY = m.y;
 
-    if ((m.dodgeT ?? 0) > 0) {
+    if ((m.bearTrapRootT ?? 0) > 0) {
+      m.vx = 0;
+      m.vy = 0;
+      m.moveVelX = 0;
+      m.moveVelY = 0;
+      m.dodgeT = 0;
+    } else if ((m.dodgeT ?? 0) > 0) {
       m.dodgeT = Math.max(0, (m.dodgeT ?? 0) - dt);
       const dashStep = Math.min(16, MONSTER_DODGE_SPEED * dt);
       this.nav.moveWithCollision(
@@ -4967,19 +6005,19 @@ export class GameEngine implements WorldView {
       }
     }
 
-    // Wounded Escape Phase: leave glowing crimson blood trail + subtle labored wounded audio cues
-    if (m.woundedEscapeActive || (m.maxHp > 0 && m.hp / m.maxHp <= Config.MONSTER_RETREAT_HP_PCT)) {
+    // Crippled Crawl (<8% HP): leave prominent glowing crimson blood trail + labored wounded audio cues
+    if (isCrippledCrawl) {
       this.monsterBloodTrailT -= dt;
-      if (this.monsterBloodTrailT <= 0 && (speedNow >= 10 || m.woundedEscapeActive)) {
-        this.monsterBloodTrailT = speedNow >= 10 ? 0.24 : 0.72;
+      if (this.monsterBloodTrailT <= 0 && (speedNow >= 4 || m.woundedEscapeActive)) {
+        this.monsterBloodTrailT = speedNow >= 4 ? 0.18 : 0.55;
         this.spawnMonsterBloodDrop(m.x, m.y);
-        this.spawnParticles(m.x + (Math.random() - 0.5) * 10, m.y, '#e11d48', 2, 34);
+        this.spawnParticles(m.x + (Math.random() - 0.5) * 10, m.y, '#f43f5e', 3, 38);
       }
       if (m.woundedEscapeActive) {
         this.monsterWoundedAudioT -= dt;
         if (this.monsterWoundedAudioT <= 0) {
-          this.monsterWoundedAudioT = 2.35;
-          const prox = Math.max(0.22, this.getMonsterThreatProximity());
+          this.monsterWoundedAudioT = 2.15;
+          const prox = Math.max(0.24, this.getMonsterThreatProximity());
           if (prox > 0.24) {
             this.audio.play('monsterWounded', prox);
           }
@@ -5059,6 +6097,7 @@ export class GameEngine implements WorldView {
 
   private endMatch(winner: 'survivors' | 'monster', sub: string): void {
     if (this.mode === 'ENDED') return;
+    this.syncPlayerEmeraldTracking();
     this.mode = 'ENDED';
     this.audio.setPhaseAtmosphere(this.phase, false);
     const won =
@@ -5081,9 +6120,21 @@ export class GameEngine implements WorldView {
         : null;
     this.audio.play(won ? 'win' : 'lose');
     const survivalSec = Math.floor(this.stats.time);
+    const bossKilled = Boolean(this.stats.bossKilled || (this.monster && this.monster.hp <= 0));
+    const night3RaidSurvived = Boolean(
+      won && (this.night3RaidTriggered || this.nightCount >= 3 || this.dayCount >= ZOMBIE_RAID_START_DAY),
+    );
     const finalStats = {
       ...this.stats,
       dmg: Math.round(this.stats.dmg),
+      bossDmg: Math.round(this.stats.bossDmg ?? 0),
+      bossKilled,
+      night3RaidSurvived,
+      bedCashEarned: Math.floor(this.playerBedCashAcc),
+      bloodKeysAlreadyCredited: this.stats.bloodKeysEarned ?? 0,
+      carriedInEmeralds: this.matchCarriedEmeralds,
+      emeraldsLooted: this.playerLootedEmeralds,
+      safePouchActive: this.safePouchActive,
       survivalSec,
     };
     const payload: MatchEndResult & {

@@ -2,12 +2,18 @@ import { Config } from './config';
 import type { GridNav } from './nav';
 import { isPointInForest, pickBestTransitionGate } from './worldGeometry';
 import type {
+  ActiveBearTrap,
+  ActiveBloodGrenade,
+  ActiveFlareZone,
+  ActiveSoundDecoy,
   AudioPort,
   BlackMarketMutateOption,
   BlackMarketRivalTarget,
   BlackMarketToolInfo,
   BloodBaitOrb,
   BloodBaitState,
+  BmItemDef,
+  BmItemId,
   Building,
   BuildingKind,
   DrawerActionItem,
@@ -23,6 +29,7 @@ import type {
   SlashArc,
   Survivor,
   Vec2,
+  WoodlandZombie,
   WoodsEmerald,
 } from './types';
 
@@ -121,13 +128,105 @@ export interface InMatchBlackMarketState {
   emeraldsExchanged: number;
 }
 
+export const BM_MIN_ACCOUNT_LEVEL = 5;
+export const BM_UNLOCK_BASE_COST = 60;
+export const BM_POCKET_SLOT_COUNT = 2;
+
+export const BM_BLOOD_GRENADE_LURE_DUR = 5.0;
+export const BM_BLOOD_GRENADE_LURE_RADIUS = 340;
+export const BM_BLOOD_GRENADE_BLAST_RADIUS = 155;
+export const BM_BLOOD_GRENADE_BLAST_DMG = 260;
+
+export const BM_BEAR_TRAP_ROOT_DUR = 3.5;
+export const BM_BEAR_TRAP_VULN_MULT = 1.35;
+
+export const BM_SYRINGE_DUR = 8.0;
+export const BM_SYRINGE_SPEED_MULT = 1.45;
+export const BM_SYRINGE_DODGE_CD_MULT = 0.5;
+export const BM_SYRINGE_CRASH_DMG = 15;
+export const BM_SYRINGE_BLUR_DUR = 2.0;
+
+export const BM_FLARE_DUR = 18.0;
+export const BM_FLARE_RADIUS = 230;
+
+export const BM_ALL_SEEING_PULSE_DUR = 12.0;
+
+export const BM_SOUND_DECOY_DUR = 10.0;
+
+export const BM_POCKET_ITEMS: readonly BmItemDef[] = [
+  {
+    id: 'blood_grenade',
+    name: 'Blood Grenade',
+    desc: 'Draws nearby zombies for 5s, then blasts 260 AoE dmg',
+    cashCost: 85,
+    emeraldCost: 1,
+    accent: '#ef4444',
+  },
+  {
+    id: 'cursed_bear_trap',
+    name: 'Cursed Bear Trap',
+    desc: 'Roots Boss/monster 3.5s & +35% dmg taken while trapped',
+    cashCost: 90,
+    emeraldCost: 1,
+    accent: '#f59e0b',
+  },
+  {
+    id: 'black_heart_syringe',
+    name: 'Black Heart Syringe',
+    desc: '8s +45% speed & half Dodge CD; crash: -15 HP & 2s blur',
+    cashCost: 75,
+    emeraldCost: 0,
+    accent: '#c084fc',
+  },
+  {
+    id: 'flare',
+    name: 'Flare',
+    desc: '18s bright light zone; counters Lantern Wraith',
+    cashCost: 45,
+    emeraldCost: 0,
+    accent: '#fbbf24',
+  },
+  {
+    id: 'all_seeing_pulse',
+    name: 'All-Seeing Pulse',
+    desc: '12s wallhack & full-map enemy reveal',
+    cashCost: 60,
+    emeraldCost: 0,
+    accent: '#38bdf8',
+  },
+  {
+    id: 'sound_decoy',
+    name: 'Sound Decoy',
+    desc: 'Strong acoustic lure pulling Main Boss for 10s',
+    cashCost: 70,
+    emeraldCost: 0,
+    accent: '#2dd4bf',
+  },
+] as const;
+
+export function getBmItemById(itemId: BmItemId): BmItemDef | undefined {
+  return BM_POCKET_ITEMS.find((entry) => entry.id === itemId);
+}
+
+export function getBlackMarketUnlockCost(contractFeeMult = 1): number {
+  const safeMult = Number.isFinite(contractFeeMult) ? Math.max(0.5, contractFeeMult) : 1;
+  return Math.round(BM_UNLOCK_BASE_COST * safeMult);
+}
+
+export function ensurePocketSlots(s: Survivor): [BmItemId | null, BmItemId | null] {
+  if (!s.pocketItems) {
+    s.pocketItems = [null, null];
+  }
+  return s.pocketItems;
+}
+
 export const IN_MATCH_BM_LEVELS: readonly InMatchBlackMarketLevelDef[] = [
   {
     level: 1,
-    upgradeCost: 150,
+    upgradeCost: BM_UNLOCK_BASE_COST,
     emeraldCap: 1,
     emeraldRate: 100,
-    unlockSummary: 'Cap 1 Emerald @ $100 · Basic room items',
+    unlockSummary: 'Unlock Black Market · 6 Tactical Pocket Items (2 Slots)',
   },
   {
     level: 2,
@@ -262,6 +361,30 @@ export interface BlackMarketHooks {
   sabotageUnlocked?: boolean;
   mimicCrates?: MimicCrate[];
   nextMimicCrateId?: () => number;
+  unlockFeeMult?: number;
+  activeBloodGrenades?: ActiveBloodGrenade[];
+  activeBearTraps?: ActiveBearTrap[];
+  activeFlares?: ActiveFlareZone[];
+  activeSoundDecoys?: ActiveSoundDecoy[];
+  nextBmEntityId?: () => number;
+  emitNoiseRipple?: (x: number, y: number, loudness: number, col: string, sourceId?: string) => void;
+  zombies?: WoodlandZombie[];
+  monster?: Monster | null;
+  applyDamageToZombie?: (
+    z: WoodlandZombie,
+    amount: number,
+    shooterId?: string,
+    kbX?: number,
+    kbY?: number,
+    damageSource?: 'turret' | 'gun' | 'other',
+  ) => number;
+  applyDamageToMonster?: (
+    amount: number,
+    fromPlayer: boolean,
+    opts?: { knockbackX?: number; knockbackY?: number; particleCol?: string },
+  ) => number;
+  nav?: GridNav;
+  onForceHudSync?: () => void;
 }
 
 export interface MutationHitHooks {
@@ -454,26 +577,30 @@ export function getBlackMarketDrawerViewModel(
   survivors: readonly Survivor[],
   bloodBait: BloodBaitState,
   getBuildingName: (kind: BuildingKind, lv: number) => string,
-  opts?: { sabotageUnlocked?: boolean; mimicCrates?: readonly MimicCrate[] },
+  opts?: {
+    sabotageUnlocked?: boolean;
+    mimicCrates?: readonly MimicCrate[];
+    unlockFeeMult?: number;
+  },
 ): DrawerViewModel {
+  const unlockCost = getBlackMarketUnlockCost(opts?.unlockFeeMult ?? 1);
   if (!room.blackMarketRepaired) {
-    const repairCost = Config.BLACK_MARKET_REPAIR_COST;
     const items: DrawerActionItem[] = [
       {
-        id: 'repair-black-market',
-        title: 'REPAIR BLACK MARKET',
-        subtitle: 'Restore occult terminal to trade Emeralds & sabotage rivals',
-        costLabel: `$${repairCost}`,
-        enabled: survivor.cash >= repairCost,
-        command: { type: 'repairBlackMarket' },
+        id: 'unlock-black-market',
+        title: 'UNLOCK BLACK MARKET',
+        subtitle: 'Open underground contraband shop (6 items · 2 pocket slots)',
+        costLabel: `$${unlockCost}`,
+        enabled: survivor.cash >= unlockCost,
+        command: { type: 'unlockBlackMarket' },
         icon: 'market',
         tone: 'emerald',
       },
     ];
 
     return {
-      title: 'Ruined Black Market',
-      badge: `RUIN $${repairCost}`,
+      title: 'Black Market (Locked)',
+      badge: `OPEN $${unlockCost}`,
       layout: 'actions',
       items,
     };
@@ -566,11 +693,33 @@ export function getBlackMarketDrawerViewModel(
     },
   ];
 
+  const pocketSlots: [BmItemId | null, BmItemId | null] = survivor.pocketItems
+    ? [survivor.pocketItems[0], survivor.pocketItems[1]]
+    : [null, null];
+  const hasFreePocket = pocketSlots[0] === null || pocketSlots[1] === null;
+  const pocketCatalogItems: DrawerActionItem[] = BM_POCKET_ITEMS.map((item) => {
+    const canAfford = survivor.cash >= item.cashCost && survivor.emeralds >= item.emeraldCost;
+    const costLabel =
+      item.emeraldCost > 0 ? `$${item.cashCost} + ${item.emeraldCost}💎` : `$${item.cashCost}`;
+    return {
+      id: `bm-buy-${item.id}`,
+      title: item.name,
+      subtitle: hasFreePocket ? item.desc : 'Pockets full (2/2) — use an item first',
+      costLabel,
+      enabled: canAfford && hasFreePocket,
+      allowInsufficientTap: true,
+      command: { type: 'buyBmItem', itemId: item.id },
+      icon: item.emeraldCost > 0 ? 'emerald' : 'market',
+      tone: item.emeraldCost > 0 ? 'emerald' : 'default',
+    };
+  });
+
   return {
     title: 'Black Market Terminal',
-    badge: `💎 ${survivor.emeralds}`,
+    badge: `💎 ${survivor.emeralds} · ${(pocketSlots[0] ? 1 : 0) + (pocketSlots[1] ? 1 : 0)}/2 POCKETS`,
     layout: 'blackMarket',
     items: [
+      ...pocketCatalogItems,
       {
         id: 'sell-emerald',
         title: 'Sell 1 Emerald',
@@ -600,6 +749,9 @@ export function getBlackMarketDrawerViewModel(
       tools,
       rivals,
       structures,
+      unlockCost,
+      pocketItems: pocketSlots,
+      pocketCatalog: [...BM_POCKET_ITEMS],
     },
   };
 }
@@ -786,8 +938,650 @@ export function deployMimicCrate(
   return true;
 }
 
+export function buyBlackMarketPocketItem(
+  survivor: Survivor,
+  room: Room | null,
+  itemId: BmItemId,
+  explicitSlot: 0 | 1 | undefined,
+  hooks: BlackMarketHooks,
+): boolean {
+  if (!survivor.alive || !room || !room.blackMarketRepaired) return false;
+  const item = getBmItemById(itemId);
+  if (!item) return false;
+
+  const slots = ensurePocketSlots(survivor);
+  let targetSlot: 0 | 1 | null = null;
+  if (explicitSlot !== undefined) {
+    if (slots[explicitSlot] === null) targetSlot = explicitSlot;
+  } else if (slots[0] === null) {
+    targetSlot = 0;
+  } else if (slots[1] === null) {
+    targetSlot = 1;
+  }
+
+  if (targetSlot === null) {
+    if (survivor.isPlayer) {
+      hooks.audio.play('click', 0.6);
+      hooks.spawnFloat(survivor.x, survivor.y - 26, 'POCKETS FULL (2/2)', '#fb7185');
+      hooks.onEventFeed?.('Both pocket slots are full (2/2)!', 'warn');
+    }
+    return false;
+  }
+
+  if (survivor.cash < item.cashCost || survivor.emeralds < item.emeraldCost) {
+    if (survivor.isPlayer) {
+      hooks.audio.play('click', 0.6);
+      const missing =
+        survivor.emeralds < item.emeraldCost
+          ? `NEED ${item.emeraldCost}💎`
+          : `NEED $${item.cashCost}`;
+      hooks.spawnFloat(survivor.x, survivor.y - 26, missing, '#fbbf24');
+    }
+    return false;
+  }
+
+  survivor.cash -= item.cashCost;
+  survivor.emeralds -= item.emeraldCost;
+  slots[targetSlot] = item.id;
+
+  if (survivor.isPlayer) {
+    hooks.audio.play('build');
+    hooks.onEventFeed?.(`Bought ${item.name} → Pocket ${targetSlot + 1}`, 'info');
+  }
+  hooks.spawnParticles(room.blackMarketPos.x, room.blackMarketPos.y - 6, item.accent, 10, 95);
+  hooks.spawnFloat(survivor.x, survivor.y - 26, `${item.name.toUpperCase()}`, item.accent);
+  hooks.onForceHudSync?.();
+  return true;
+}
+
+export function triggerPocketItem(
+  survivor: Survivor,
+  room: Room | null,
+  slot: 0 | 1,
+  targetX: number | undefined,
+  targetY: number | undefined,
+  hooks: BlackMarketHooks,
+): boolean {
+  if (!survivor.alive) return false;
+  const slots = ensurePocketSlots(survivor);
+  const itemId = slots[slot];
+  if (!itemId) return false;
+
+  const nextId = hooks.nextBmEntityId ?? (() => Math.floor(Math.random() * 1e9));
+  slots[slot] = null;
+
+  switch (itemId) {
+    case 'blood_grenade': {
+      const ang = Number.isFinite(survivor.aimAngle)
+        ? survivor.aimAngle
+        : survivor.facing >= 0
+          ? 0
+          : Math.PI;
+      let tx = targetX ?? survivor.x + Math.cos(ang) * 120;
+      let ty = targetY ?? survivor.y + Math.sin(ang) * 120;
+      const dist = Math.hypot(tx - survivor.x, ty - survivor.y);
+      if (dist > 165) {
+        tx = survivor.x + ((tx - survivor.x) / dist) * 165;
+        ty = survivor.y + ((ty - survivor.y) / dist) * 165;
+      }
+      hooks.activeBloodGrenades?.push({
+        id: nextId(),
+        ownerId: survivor.id,
+        sx: survivor.x,
+        sy: survivor.y - 10,
+        tx,
+        ty,
+        x: survivor.x,
+        y: survivor.y - 10,
+        flightT: 0,
+        flightDur: 0.34,
+        landed: false,
+        lureT: BM_BLOOD_GRENADE_LURE_DUR,
+        maxLureT: BM_BLOOD_GRENADE_LURE_DUR,
+        lureRadius: BM_BLOOD_GRENADE_LURE_RADIUS,
+        blastRadius: BM_BLOOD_GRENADE_BLAST_RADIUS,
+        blastDmg: BM_BLOOD_GRENADE_BLAST_DMG,
+        pulseAcc: 0,
+      });
+      if (survivor.isPlayer) {
+        hooks.audio.play('click', 0.85);
+        hooks.onEventFeed?.('Blood Grenade thrown! Luring zombies for 5s...', 'info');
+      }
+      hooks.spawnParticles(survivor.x, survivor.y - 10, '#ef4444', 8, 90);
+      hooks.spawnFloat(survivor.x, survivor.y - 26, 'BLOOD GRENADE!', '#ef4444');
+      break;
+    }
+
+    case 'cursed_bear_trap': {
+      let px = targetX;
+      let py = targetY;
+      if (px === undefined || py === undefined) {
+        const insideOwn =
+          room !== null &&
+          survivor.x >= room.x &&
+          survivor.x <= room.x + room.w &&
+          survivor.y >= room.y &&
+          survivor.y <= room.y + room.h;
+        if (insideOwn && room) {
+          // Place right behind room door threshold
+          const inward = room.side === 'left' ? -18 : 18;
+          px = room.door.x + inward;
+          py = room.door.y;
+        } else {
+          px = survivor.x;
+          py = survivor.y;
+        }
+      }
+      hooks.activeBearTraps?.push({
+        id: nextId(),
+        ownerId: survivor.id,
+        x: px,
+        y: py,
+        armDelay: 0.25,
+        armed: false,
+        rootDur: BM_BEAR_TRAP_ROOT_DUR,
+        vulnMult: BM_BEAR_TRAP_VULN_MULT,
+      });
+      if (survivor.isPlayer) {
+        hooks.audio.play('build', 0.85);
+        hooks.onEventFeed?.('Cursed Bear Trap placed!', 'info');
+      }
+      hooks.spawnParticles(px, py, '#f59e0b', 10, 75);
+      hooks.spawnFloat(px, py - 22, 'BEAR TRAP SET!', '#f59e0b');
+      break;
+    }
+
+    case 'black_heart_syringe': {
+      survivor.syringeBuffT = BM_SYRINGE_DUR;
+      survivor.syringeCrashPending = true;
+      if ((survivor.dodgeCd ?? 0) > 0) {
+        survivor.dodgeCd = (survivor.dodgeCd ?? 0) * BM_SYRINGE_DODGE_CD_MULT;
+      }
+      if (survivor.isPlayer) {
+        hooks.audio.play('perfectDodge', 0.85);
+        hooks.onEventFeed?.('Black Heart Syringe active: +45% speed & half Dodge CD (8s)!', 'info');
+      }
+      hooks.addShockwave({
+        x: survivor.x,
+        y: survivor.y - 8,
+        r: 8,
+        maxR: 64,
+        col: '#c084fc',
+        a: 0.9,
+      });
+      hooks.spawnParticles(survivor.x, survivor.y - 8, '#c084fc', 14, 120);
+      hooks.spawnFloat(survivor.x, survivor.y - 30, 'BLACK HEART +45% SPD (8s)!', '#c084fc');
+      break;
+    }
+
+    case 'flare': {
+      const fx = targetX ?? survivor.x;
+      const fy = targetY ?? survivor.y;
+      hooks.activeFlares?.push({
+        id: nextId(),
+        ownerId: survivor.id,
+        x: fx,
+        y: fy,
+        timer: BM_FLARE_DUR,
+        duration: BM_FLARE_DUR,
+        radius: BM_FLARE_RADIUS,
+        countersLanternWraith: true,
+      });
+      if (survivor.isPlayer) {
+        hooks.audio.play('build', 0.8);
+        hooks.onEventFeed?.('Flare deployed! Bright light zone active (18s).', 'info');
+      }
+      hooks.addShockwave({
+        x: fx,
+        y: fy,
+        r: 10,
+        maxR: 96,
+        col: '#fbbf24',
+        a: 0.92,
+      });
+      hooks.spawnParticles(fx, fy, '#fde047', 16, 115);
+      hooks.spawnFloat(fx, fy - 24, 'FLARE LIT (18s)!', '#fde047');
+      break;
+    }
+
+    case 'all_seeing_pulse': {
+      survivor.allSeeingPulseT = BM_ALL_SEEING_PULSE_DUR;
+      if (survivor.isPlayer) {
+        hooks.audio.play('slotUnlock', 0.9);
+        hooks.onEventFeed?.('All-Seeing Pulse active: full-map enemy reveal (12s)!', 'info');
+      }
+      hooks.addShockwave({
+        x: survivor.x,
+        y: survivor.y - 8,
+        r: 12,
+        maxR: 260,
+        col: '#38bdf8',
+        a: 0.95,
+      });
+      hooks.spawnParticles(survivor.x, survivor.y - 8, '#38bdf8', 14, 130);
+      hooks.spawnFloat(survivor.x, survivor.y - 30, 'ALL-SEEING PULSE (12s)!', '#38bdf8');
+      break;
+    }
+
+    case 'sound_decoy': {
+      const dx = targetX ?? survivor.x;
+      const dy = targetY ?? survivor.y;
+      hooks.activeSoundDecoys?.push({
+        id: nextId(),
+        ownerId: survivor.id,
+        x: dx,
+        y: dy,
+        timer: BM_SOUND_DECOY_DUR,
+        duration: BM_SOUND_DECOY_DUR,
+        pulseAcc: 0,
+      });
+      hooks.emitNoiseRipple?.(dx, dy, 340, '#2dd4bf', survivor.id);
+      if (survivor.isPlayer) {
+        hooks.audio.play('click', 0.9);
+        hooks.onEventFeed?.('Sound Decoy active! Pulling Main Boss for 10s.', 'info');
+      }
+      hooks.addShockwave({
+        x: dx,
+        y: dy,
+        r: 10,
+        maxR: 120,
+        col: '#2dd4bf',
+        a: 0.9,
+      });
+      hooks.spawnParticles(dx, dy, '#2dd4bf', 12, 95);
+      hooks.spawnFloat(dx, dy - 24, 'SOUND DECOY (10s)!', '#2dd4bf');
+      break;
+    }
+  }
+
+  hooks.onForceHudSync?.();
+  return true;
+}
+
+export function isPointInFlareLight(
+  x: number,
+  y: number,
+  flares: readonly ActiveFlareZone[],
+): boolean {
+  for (let i = 0; i < flares.length; i++) {
+    const f = flares[i];
+    if (f.timer <= 0) continue;
+    const dx = x - f.x;
+    const dy = y - f.y;
+    if (dx * dx + dy * dy <= f.radius * f.radius) return true;
+  }
+  return false;
+}
+
 /**
- * Executes Black Market commands (repair, sell emerald, throw Blood Bait Orb, sabotage tools).
+ * Updates all 6 active Black Market pocket item world entities & survivor buffs/side-effects:
+ * - Blood Grenade 5s zombie lure + 260 AoE blast
+ * - Cursed Bear Trap trigger (3.5s root + 35% damage vulnerability on Boss or monster)
+ * - Black Heart Syringe 8s buff expiry -> -15 HP (min 1 HP) + 2s vision blur flag
+ * - Flare 18s light zones, All-Seeing Pulse 12s timer, Sound Decoy 10s acoustic pulse
+ */
+export function updateBlackMarketConsumables(dt: number, hooks: BlackMarketHooks): void {
+  // 1. Blood Grenades (arc flight -> 5s zombie lure -> 260 AoE detonation)
+  if (hooks.activeBloodGrenades) {
+    for (let i = hooks.activeBloodGrenades.length - 1; i >= 0; i--) {
+      const g = hooks.activeBloodGrenades[i];
+      if (!g.landed) {
+        g.flightT += dt;
+        const u = Math.min(1, g.flightT / Math.max(0.05, g.flightDur));
+        g.x = g.sx + (g.tx - g.sx) * u;
+        g.y = g.sy + (g.ty - g.sy) * u;
+        if (Math.random() < 0.65) {
+          const arcZ = Math.sin(u * Math.PI) * 52;
+          hooks.spawnParticles(g.x, g.y - arcZ, '#ef4444', 1, 35);
+        }
+        if (u >= 1) {
+          g.landed = true;
+          hooks.addShockwave({
+            x: g.x,
+            y: g.y,
+            r: 8,
+            maxR: 68,
+            col: '#ef4444',
+            a: 0.88,
+          });
+          hooks.emitNoiseRipple?.(g.x, g.y, g.lureRadius, '#ef4444', g.ownerId);
+        }
+        continue;
+      }
+
+      g.lureT = Math.max(0, g.lureT - dt);
+      g.pulseAcc += dt;
+      if (g.pulseAcc >= 0.7) {
+        g.pulseAcc -= 0.7;
+        hooks.addShockwave({
+          x: g.x,
+          y: g.y,
+          r: 8,
+          maxR: 78,
+          col: '#ef4444',
+          a: 0.65,
+        });
+        hooks.emitNoiseRipple?.(g.x, g.y, g.lureRadius, '#ef4444', g.ownerId);
+      }
+
+      // Draw ALL nearby living zombies toward the Blood Grenade for 5s
+      if (hooks.zombies) {
+        for (let zi = 0; zi < hooks.zombies.length; zi++) {
+          const z = hooks.zombies[zi];
+          if (!z.alive || z.hp <= 0) continue;
+          const dx = g.x - z.x;
+          const dy = g.y - z.y;
+          const dist = Math.hypot(dx, dy);
+          if (dist > g.lureRadius) continue;
+          z.aggroNoiseT = Math.max(z.aggroNoiseT ?? 0, 1.2);
+          z.noiseTargetX = g.x;
+          z.noiseTargetY = g.y;
+          if (dist > 16 && (z.stunT ?? 0) <= 0 && (z.bearTrapRootT ?? 0) <= 0) {
+            const pullStep = Math.min(dist - 14, Math.max(48, z.speed) * 0.9 * dt);
+            const nx = (dx / dist) * pullStep;
+            const ny = (dy / dist) * pullStep;
+            if (hooks.nav) {
+              hooks.nav.moveWithCollision(z, nx, ny, hooks.rooms as Room[], true);
+            } else {
+              z.x += nx;
+              z.y += ny;
+            }
+            if (Math.abs(nx) > 0.1) z.facing = nx > 0 ? 1 : -1;
+          }
+        }
+      }
+
+      if (g.lureT <= 0) {
+        // Detonate for 260 AoE damage!
+        const owner = hooks.survivors.find((sv) => sv.id === g.ownerId);
+        const fromPlayer = Boolean(owner?.isPlayer);
+        hooks.audio.play('breach', 0.95);
+        hooks.addShake(8.5);
+        hooks.addShockwave({
+          x: g.x,
+          y: g.y,
+          r: 14,
+          maxR: g.blastRadius,
+          col: '#ef4444',
+          a: 0.98,
+        });
+        hooks.spawnParticles(g.x, g.y, '#ef4444', 22, 165);
+        hooks.spawnParticles(g.x, g.y, '#fbbf24', 10, 130);
+        hooks.spawnFloat(g.x, g.y - 26, `BLOOD BLAST ${g.blastDmg}!`, '#ef4444');
+
+        if (hooks.zombies && hooks.applyDamageToZombie) {
+          for (let zi = 0; zi < hooks.zombies.length; zi++) {
+            const z = hooks.zombies[zi];
+            if (!z.alive || z.hp <= 0) continue;
+            const dx = z.x - g.x;
+            const dy = z.y - g.y;
+            const d = Math.hypot(dx, dy);
+            if (d <= g.blastRadius + z.radius) {
+              const kd = Math.max(1, d);
+              hooks.applyDamageToZombie(
+                z,
+                g.blastDmg,
+                g.ownerId,
+                (dx / kd) * 26,
+                (dy / kd) * 26,
+                'other',
+              );
+            }
+          }
+        }
+
+        const m = hooks.monster;
+        if (m && m.hp > 0 && hooks.applyDamageToMonster) {
+          const md = Math.hypot(m.x - g.x, m.y - g.y);
+          if (md <= g.blastRadius + m.radius) {
+            const kd = Math.max(1, md);
+            hooks.applyDamageToMonster(g.blastDmg, fromPlayer, {
+              knockbackX: ((m.x - g.x) / kd) * 16,
+              knockbackY: ((m.y - g.y) / kd) * 16,
+              particleCol: '#ef4444',
+            });
+          }
+        }
+
+        hooks.activeBloodGrenades.splice(i, 1);
+      }
+    }
+  }
+
+  // 2. Cursed Bear Traps (arm -> snap Boss or Zombie for 3.5s root & +35% damage taken!)
+  if (hooks.activeBearTraps) {
+    for (let i = hooks.activeBearTraps.length - 1; i >= 0; i--) {
+      const trap = hooks.activeBearTraps[i];
+      if (!trap.armed) {
+        trap.armDelay = Math.max(0, trap.armDelay - dt);
+        if (trap.armDelay <= 0) trap.armed = true;
+        continue;
+      }
+
+      let snapped = false;
+      const m = hooks.monster;
+      if (m && m.hp > 0 && Math.hypot(m.x - trap.x, m.y - trap.y) <= m.radius + 18) {
+        m.bearTrapRootT = Math.max(m.bearTrapRootT ?? 0, trap.rootDur);
+        m.bearTrapVulnT = Math.max(m.bearTrapVulnT ?? 0, trap.rootDur);
+        m.stunT = Math.max(m.stunT, trap.rootDur);
+        m.vx = 0;
+        m.vy = 0;
+        snapped = true;
+        hooks.audio.play('bang', 0.95);
+        hooks.addShake(6.0);
+        hooks.addShockwave({
+          x: trap.x,
+          y: trap.y,
+          r: 10,
+          maxR: 72,
+          col: '#f59e0b',
+          a: 0.95,
+        });
+        hooks.spawnParticles(trap.x, trap.y, '#f59e0b', 16, 130);
+        hooks.spawnFloat(m.x, m.y - 38, 'BEAR TRAP! ROOTED 3.5s (+35% DMG)', '#f59e0b');
+        hooks.onEventFeed?.('Main Boss snared in Cursed Bear Trap (3.5s root · +35% dmg)!', 'info');
+      } else if (hooks.zombies) {
+        for (let zi = 0; zi < hooks.zombies.length; zi++) {
+          const z = hooks.zombies[zi];
+          if (!z.alive || z.hp <= 0) continue;
+          if (Math.hypot(z.x - trap.x, z.y - trap.y) <= z.radius + 18) {
+            z.bearTrapRootT = Math.max(z.bearTrapRootT ?? 0, trap.rootDur);
+            z.bearTrapVulnT = Math.max(z.bearTrapVulnT ?? 0, trap.rootDur);
+            z.stunT = Math.max(z.stunT ?? 0, trap.rootDur);
+            snapped = true;
+            hooks.audio.play('bang', 0.8);
+            hooks.addShockwave({
+              x: trap.x,
+              y: trap.y,
+              r: 8,
+              maxR: 56,
+              col: '#f59e0b',
+              a: 0.9,
+            });
+            hooks.spawnParticles(trap.x, trap.y, '#f59e0b', 12, 110);
+            hooks.spawnFloat(z.x, z.y - 28, 'TRAPPED 3.5s (+35% DMG)', '#f59e0b');
+            break;
+          }
+        }
+      }
+
+      if (snapped) {
+        hooks.activeBearTraps.splice(i, 1);
+      }
+    }
+  }
+
+  // 3. Flares (18s bright light zones)
+  if (hooks.activeFlares) {
+    for (let i = hooks.activeFlares.length - 1; i >= 0; i--) {
+      const f = hooks.activeFlares[i];
+      f.timer = Math.max(0, f.timer - dt);
+      if (Math.random() < 0.25) {
+        hooks.spawnParticles(f.x, f.y - 4, '#fde047', 1, 32);
+      }
+      if (f.timer <= 0) {
+        hooks.activeFlares.splice(i, 1);
+      }
+    }
+  }
+
+  // 4. Sound Decoys (10s Boss lure acoustic pulse)
+  if (hooks.activeSoundDecoys) {
+    for (let i = hooks.activeSoundDecoys.length - 1; i >= 0; i--) {
+      const d = hooks.activeSoundDecoys[i];
+      d.timer = Math.max(0, d.timer - dt);
+      d.pulseAcc += dt;
+      if (d.pulseAcc >= 0.95) {
+        d.pulseAcc -= 0.95;
+        hooks.emitNoiseRipple?.(d.x, d.y, 330, '#2dd4bf', d.ownerId);
+        hooks.addShockwave({
+          x: d.x,
+          y: d.y,
+          r: 8,
+          maxR: 86,
+          col: '#2dd4bf',
+          a: 0.72,
+        });
+      }
+      if (d.timer <= 0) {
+        hooks.activeSoundDecoys.splice(i, 1);
+      }
+    }
+  }
+
+  // 5. Survivor Black Heart Syringe buff/crash & All-Seeing Pulse / Vision Blur decay
+  for (let si = 0; si < hooks.survivors.length; si++) {
+    const s = hooks.survivors[si];
+    if (!s.alive) continue;
+    if ((s.visionBlurT ?? 0) > 0) {
+      s.visionBlurT = Math.max(0, (s.visionBlurT ?? 0) - dt);
+    }
+    if ((s.allSeeingPulseT ?? 0) > 0) {
+      s.allSeeingPulseT = Math.max(0, (s.allSeeingPulseT ?? 0) - dt);
+    }
+    if ((s.syringeBuffT ?? 0) > 0) {
+      s.syringeBuffT = Math.max(0, (s.syringeBuffT ?? 0) - dt);
+      if ((s.syringeBuffT ?? 0) <= 0 && s.syringeCrashPending) {
+        s.syringeCrashPending = false;
+        // Strict side effect: -15 HP (non-lethal, min 1 HP) + 2s vision blur flag
+        s.hp = Math.max(1, s.hp - BM_SYRINGE_CRASH_DMG);
+        s.hitT = Math.max(s.hitT, 0.28);
+        s.visionBlurT = Math.max(s.visionBlurT ?? 0, BM_SYRINGE_BLUR_DUR);
+        hooks.spawnParticles(s.x, s.y - 8, '#c084fc', 10, 95);
+        if (s.isPlayer) {
+          hooks.audio.play('bang', 0.6);
+          hooks.spawnFloat(s.x, s.y - 30, `SYRINGE CRASH! -${BM_SYRINGE_CRASH_DMG} HP · BLUR`, '#f43f5e');
+          hooks.onEventFeed?.('Black Heart Syringe wore off: -15 HP & 2s vision blur!', 'warn');
+          hooks.onForceHudSync?.();
+        }
+      }
+    }
+  }
+
+  // 6. Decay Bear Trap root & vulnerability timers on Boss & Zombies
+  const m = hooks.monster;
+  if (m) {
+    if ((m.bearTrapRootT ?? 0) > 0) m.bearTrapRootT = Math.max(0, (m.bearTrapRootT ?? 0) - dt);
+    if ((m.bearTrapVulnT ?? 0) > 0) m.bearTrapVulnT = Math.max(0, (m.bearTrapVulnT ?? 0) - dt);
+  }
+  if (hooks.zombies) {
+    for (let zi = 0; zi < hooks.zombies.length; zi++) {
+      const z = hooks.zombies[zi];
+      if ((z.bearTrapRootT ?? 0) > 0) z.bearTrapRootT = Math.max(0, (z.bearTrapRootT ?? 0) - dt);
+      if ((z.bearTrapVulnT ?? 0) > 0) z.bearTrapVulnT = Math.max(0, (z.bearTrapVulnT ?? 0) - dt);
+    }
+  }
+}
+
+export interface DecoyNavCache {
+  path: Vec2[];
+  repathT: number;
+  decoyId: number | null;
+}
+
+/**
+ * Strongly lures the AI Main Boss toward the nearest active Sound Decoy for its full 10s duration.
+ */
+export function steerMonsterToSoundDecoy(
+  dt: number,
+  m: Monster,
+  decoys: readonly ActiveSoundDecoy[],
+  rooms: readonly Room[],
+  nav: GridNav,
+  cache: DecoyNavCache,
+): boolean {
+  if (m.isPlayer || m.hp <= 0 || m.stunT > 0 || (m.bearTrapRootT ?? 0) > 0) return false;
+  if (decoys.length === 0) {
+    cache.path = [];
+    cache.decoyId = null;
+    return false;
+  }
+
+  let best: ActiveSoundDecoy | null = null;
+  let bestDist = Infinity;
+  for (let i = 0; i < decoys.length; i++) {
+    const d = decoys[i];
+    if (d.timer <= 0) continue;
+    const dist = Math.hypot(d.x - m.x, d.y - m.y);
+    if (dist < bestDist) {
+      bestDist = dist;
+      best = d;
+    }
+  }
+  if (!best) return false;
+
+  const monsterInForest = isPointInForest(m.x, m.y);
+  const decoyInForest = isPointInForest(best.x, best.y);
+  if (monsterInForest !== decoyInForest) {
+    cache.path = [];
+    const gate = pickBestTransitionGate(m.x, m.y, best.x, best.y);
+    const gx = decoyInForest ? gate.outsideX : gate.insideX;
+    const gy = decoyInForest ? gate.outsideY : gate.insideY;
+    const gdx = gx - m.x;
+    const gdy = gy - m.y;
+    const gd = Math.max(0.001, Math.hypot(gdx, gdy));
+    m.vx = gdx / gd;
+    m.vy = gdy / gd;
+    if (Math.abs(m.vx) > 0.1) m.facing = m.vx > 0 ? 1 : -1;
+    return true;
+  }
+
+  if (bestDist <= 22) {
+    m.vx = 0;
+    m.vy = 0;
+    return true;
+  }
+
+  if (!decoyInForest) {
+    cache.repathT -= dt;
+    if (cache.decoyId !== best.id || cache.path.length === 0 || cache.repathT <= 0) {
+      cache.decoyId = best.id;
+      cache.repathT = 0.45;
+      cache.path = nav.findPath(m.x, m.y, best.x, best.y, rooms, m, true);
+    }
+    while (cache.path.length > 0 && Math.hypot(cache.path[0].x - m.x, cache.path[0].y - m.y) < 14) {
+      cache.path.shift();
+    }
+    if (cache.path.length > 0) {
+      const wp = cache.path[0];
+      const dx = wp.x - m.x;
+      const dy = wp.y - m.y;
+      const d = Math.max(0.001, Math.hypot(dx, dy));
+      m.vx = dx / d;
+      m.vy = dy / d;
+      if (Math.abs(m.vx) > 0.1) m.facing = m.vx > 0 ? 1 : -1;
+      return true;
+    }
+  }
+
+  m.vx = (best.x - m.x) / Math.max(1, bestDist);
+  m.vy = (best.y - m.y) / Math.max(1, bestDist);
+  if (Math.abs(m.vx) > 0.1) m.facing = m.vx > 0 ? 1 : -1;
+  return true;
+}
+
+/**
+ * Executes Black Market commands (unlock $60, buy/use 2-slot pocket items, sell emerald, Blood Bait, sabotage).
  * Returns true if the command was handled.
  */
 export function executeBlackMarketCommand(
@@ -796,20 +1590,37 @@ export function executeBlackMarketCommand(
   room: Room | null,
   hooks: BlackMarketHooks,
 ): boolean {
-  if (cmd.type === 'repairBlackMarket') {
+  if (cmd.type === 'repairBlackMarket' || cmd.type === 'unlockBlackMarket') {
     if (!room || room.blackMarketRepaired) return true;
-    const cost = Config.BLACK_MARKET_REPAIR_COST;
-    if (survivor.cash < cost) return true;
+    const cost = getBlackMarketUnlockCost(hooks.unlockFeeMult ?? 1);
+    if (survivor.cash < cost) {
+      if (survivor.isPlayer) {
+        hooks.audio.play('click', 0.6);
+        hooks.spawnFloat(room.blackMarketPos.x, room.blackMarketPos.y - 24, `NEED $${cost}`, '#fbbf24');
+      }
+      return true;
+    }
 
     survivor.cash -= cost;
     room.blackMarketRepaired = true;
     if (survivor.isPlayer) {
       hooks.audio.play('build');
-      hooks.onEventFeed?.('Black Market Terminal repaired!', 'info');
+      hooks.onEventFeed?.(`Black Market unlocked for $${cost}!`, 'info');
     }
     hooks.spawnParticles(room.blackMarketPos.x, room.blackMarketPos.y - 6, '#34d399', 16, 115);
     hooks.spawnParticles(room.blackMarketPos.x, room.blackMarketPos.y - 10, '#a7f3d0', 8, 80);
-    hooks.spawnFloat(room.blackMarketPos.x, room.blackMarketPos.y - 24, 'MARKET REPAIRED!', '#34d399');
+    hooks.spawnFloat(room.blackMarketPos.x, room.blackMarketPos.y - 24, 'MARKET UNLOCKED!', '#34d399');
+    hooks.onForceHudSync?.();
+    return true;
+  }
+
+  if (cmd.type === 'buyBmItem') {
+    buyBlackMarketPocketItem(survivor, room, cmd.itemId, cmd.slot, hooks);
+    return true;
+  }
+
+  if (cmd.type === 'usePocketItem') {
+    triggerPocketItem(survivor, room, cmd.slot, cmd.x, cmd.y, hooks);
     return true;
   }
 

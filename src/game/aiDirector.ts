@@ -350,8 +350,8 @@ export class HorrorAIDirector {
   }
 
   /**
-   * Called by Brain 2 when the Monster drops below 30% HP and enters Wounded Escape.
-   * Gently releases active peak tension so the hunt-the-hunter beat breathes cleanly.
+   * Called by Brain 2 when the Monster drops below 8% HP and enters Crippled Crawl.
+   * Gently releases active peak tension so the chase-vs-safety beat breathes cleanly.
    */
   notifyMonsterWoundedRetreat(): void {
     this.menace = Math.max(20, this.menace - 22);
@@ -797,10 +797,25 @@ export class HorrorAIDirector {
     this.menace = clamp(this.menace, 0, 100);
 
     // 6. Step 4-Stage Sawtooth Pacing Machine during NIGHT
+    const monsterHpRatioNow = monster.maxHp > 0 ? monster.hp / monster.maxHp : 1;
+    const monsterInLastStand =
+      world.phase === 'NIGHT' &&
+      !ctx.monsterRetreating &&
+      monsterHpRatioNow < 0.30 &&
+      monsterHpRatioNow >= 0.08;
+
     if (world.phase === 'NIGHT') {
       this.stageTimer += dt;
 
-      if (this.stage === 'BUILD_UP') {
+      if (monsterInLastStand) {
+        // Last Stand (<30% HP, >=8% HP): Boss stays enraged and refuses to break off into PEAK_FADE / BREATHER
+        if (this.stage !== 'SUSTAIN_PEAK') {
+          this.enterSustainPeak();
+        }
+        this.detourElapsedT = 0;
+        this.detourRoomId = null;
+        this.menace = Math.max(this.menace, 85);
+      } else if (this.stage === 'BUILD_UP') {
         // Only enter SUSTAIN_PEAK once actual chasing or Player door-sieging begins
         // (never burn a Sustain Peak from passive closeProximityPressure hallway walk-bys!)
         if (chasingPlayer || siegingPlayerDoor) {
@@ -911,12 +926,20 @@ export class HorrorAIDirector {
       }
     }
 
+    if (monsterInLastStand) {
+      speedMult = Math.max(speedMult, 1.12 + nightEsc * 0.4);
+      surge = true;
+      playerRoomBias = 1.0;
+    }
+
     // Subtle hidden crate loot mercy luck (strictly 0 unless Player is genuinely struggling)
     const lootLuck01 =
       this.ddaScore < -0.22 ? clamp((-this.ddaScore - 0.22) / 0.78, 0, 1) : 0;
 
     const aiDetourActive =
-      world.phase === 'NIGHT' && (this.stage === 'PEAK_FADE' || this.stage === 'BREATHER');
+      !monsterInLastStand &&
+      world.phase === 'NIGHT' &&
+      (this.stage === 'PEAK_FADE' || this.stage === 'BREATHER');
     const aiDetourRemainingT = aiDetourActive
       ? Math.max(0, this.detourBudgetSec - this.detourElapsedT)
       : 0;

@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import {
+  getDailyMissionById,
   getNightmareProgress,
   getWinStreakBounty,
   requestRewardedAd,
@@ -162,10 +163,12 @@ export function PostMatchXpPanel({
     metaRewards !== undefined
       ? metaRewards.winStreakAfter > 0
       : Boolean(lastRewards?.won);
-  const baseKeysEarned = wonMatch
-    ? metaRewards?.bloodKeysEarned ?? lastRewards?.bloodKeys ?? 0
-    : 0;
+  const baseKeysEarned = metaRewards?.bloodKeysEarned ?? lastRewards?.bloodKeys ?? 0;
   const displayKeysEarned = baseKeysEarned * mult;
+
+  const emeraldsBanked = metaRewards?.emeraldsBanked ?? lastRewards?.emeraldsBanked ?? 0;
+  const emeraldsLost = metaRewards?.emeraldsLost ?? lastRewards?.emeraldsLost ?? 0;
+  const emeraldsSavedBySafePouch = metaRewards?.emeraldsSavedBySafePouch ?? 0;
 
   const baseNightmareXpEarned =
     metaRewards?.nightmareXpEarned ?? lastRewards?.nightmareXp ?? 0;
@@ -173,10 +176,14 @@ export function PostMatchXpPanel({
 
   const nightmareProg = getNightmareProgress(localProfile.nightmareXp);
   const bounty = getWinStreakBounty(localProfile.winStreak);
+  const dailyMissions = localProfile.dailyMissions ?? accountStorageService.getDailyMissionsStatus();
 
   const shardChips = (metaRewards?.shardBreakdown ?? [])
     .filter((b) => b.shards > 0)
     .map((b) => `${b.label} +${b.shards * mult}`);
+  if ((metaRewards?.levelUpSoulShards ?? 0) > 0) {
+    shardChips.push(`Level-Up +${metaRewards!.levelUpSoulShards}`);
+  }
 
   const priorStreak = metaRewards?.winStreakBefore ?? localProfile.restorableWinStreak;
   const canShowKeepStreak =
@@ -273,7 +280,7 @@ export function PostMatchXpPanel({
         </div>
       </div>
 
-      {/* Meta-Progression Rewards Strip: Soul Shards, Blood Keys, Streak & Bounty */}
+      {/* Meta-Progression Rewards Strip: Soul Shards, Blood Keys, Emeralds & Streak */}
       <div className="relative py-2 border-b border-white/[0.08] space-y-1.5">
         <div className="flex items-center justify-between gap-1.5 flex-wrap text-[11px] font-bold">
           <span
@@ -283,7 +290,7 @@ export function PostMatchXpPanel({
             +{displayShardsEarned} Soul Shards
           </span>
 
-          {wonMatch && displayKeysEarned > 0 && (
+          {displayKeysEarned > 0 && (
             <span
               data-testid="post-match-blood-keys"
               className="px-2 py-0.5 rounded-md bg-rose-950/75 border border-rose-500/50 text-rose-200 tabular-nums"
@@ -304,6 +311,25 @@ export function PostMatchXpPanel({
             )}
           </span>
         </div>
+
+        {(emeraldsBanked > 0 || emeraldsLost > 0 || emeraldsSavedBySafePouch > 0) && (
+          <div
+            data-testid="post-match-emeralds"
+            className="flex items-center gap-1.5 flex-wrap text-[10px] font-bold tabular-nums"
+          >
+            {emeraldsBanked > 0 && (
+              <span className="px-1.5 py-0.5 rounded bg-emerald-950/75 border border-emerald-500/45 text-emerald-200">
+                +{emeraldsBanked}E{' '}
+                {emeraldsSavedBySafePouch > 0 && !wonMatch ? 'Safe Pouch' : 'Extracted'}
+              </span>
+            )}
+            {emeraldsLost > 0 && (
+              <span className="px-1.5 py-0.5 rounded bg-rose-950/75 border border-rose-500/45 text-rose-200">
+                -{emeraldsLost}E Lost on Defeat
+              </span>
+            )}
+          </div>
+        )}
 
         {shardChips.length > 0 && (
           <p className="text-[10px] text-[#a89f91] leading-snug">
@@ -411,6 +437,51 @@ export function PostMatchXpPanel({
           </div>
         </div>
       </div>
+
+      {/* Compact Daily Mission Progress Ticks */}
+      {dailyMissions.missions.length > 0 && (
+        <div
+          data-testid="post-match-daily-missions"
+          className="relative mt-2 pt-1.5 border-t border-white/[0.08] space-y-1"
+        >
+          <div className="flex items-center justify-between text-[9.5px] font-bold uppercase tracking-wider text-[#a89f91]">
+            <span>Daily Missions</span>
+            <span className="text-purple-300 font-mono-num">
+              Weekly {Math.min(15, dailyMissions.weeklyCompleted)}/15
+            </span>
+          </div>
+          <div className="space-y-0.5">
+            {dailyMissions.missions.map((m, idx) => {
+              const def = getDailyMissionById(m.missionId);
+              return (
+                <div
+                  key={`${m.missionId}-${idx}`}
+                  className="flex items-center justify-between gap-2 text-[10px]"
+                >
+                  <span className="truncate text-[#d6cec0] font-medium">
+                    {def?.title ?? m.missionId}
+                  </span>
+                  <span
+                    className={`shrink-0 font-mono-num font-bold ${
+                      m.claimed
+                        ? 'text-slate-400'
+                        : m.completed
+                          ? 'text-emerald-300'
+                          : 'text-amber-300'
+                    }`}
+                  >
+                    {m.claimed
+                      ? 'CLAIMED ✓'
+                      : m.completed
+                        ? 'READY +120 SS'
+                        : `${Math.min(m.progress, m.target)}/${m.target}`}
+                  </span>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
 
       {/* Strictly Opt-In Rewarded Ad Buttons (one-time per match) */}
       {(canShowKeepStreak || canShowDoubleRewards) && (

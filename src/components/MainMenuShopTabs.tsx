@@ -5,31 +5,39 @@ import {
   type CursedContract,
 } from '../game/cursedContracts';
 import {
-  BLACK_MARKET_GEAR_CATALOG,
-  GACHA_CRATE_LIST,
+  BLOOD_VAULT_PRICES,
+  CONTRABAND_CATALOG,
   MENU_BLACK_MARKET_CONVERSION_LIST,
-  NIGHTMARE_COSMETIC_MILESTONES,
+  NIGHTMARE_VAULT_COSMETICS,
+  PERMANENT_WEAPON_CATALOG,
+  PERMANENT_WEAPON_MAX_LEVEL,
   ROOM_UPGRADE_CATALOG,
   ROOM_UPGRADE_MAX_LEVEL,
-  ROOM_UPGRADE_TIERS,
-  SOUL_SHARD_IAP_PACKS,
+  SECOND_WEAPON_SLOT_UNLOCK,
   SOUL_SHARD_SKINS,
-  getBlackMarketGearById,
+  SURVIVAL_TALENT_CATALOG,
+  getContrabandById,
   getDirectCardBloodKeyPrice,
   getNextRoomUpgradeInfo,
+  getPermanentWeaponById,
+  getPermanentWeaponUpgradeCost,
+  getSmugglerPocketCap,
+  getUnownedVaultContracts,
+  getUnownedVaultCosmetics,
   mapContractRarityToCardRarity,
-  type BlackMarketGearDef,
-  type BlackMarketGearId,
-  type BlackMarketGearSlot,
   type CardRarity,
+  type ContrabandId,
   type CosmeticCategory,
   type EmeraldConversionId,
-  type GachaCrateDef,
-  type GachaCrateId,
   type GachaRollResult,
+  type NightmareCosmeticDef,
   type RoomUpgradeItemId,
+  type SurvivalTalentId,
 } from '../game/metaProgression';
+import type { WeaponId } from '../game/types';
 import { accountStorageService, type PlayerProfile } from '../services/accountStorage';
+
+export type BlackMarketTabId = 'arsenal' | 'talents' | 'contraband' | 'vault';
 
 const RARITY_STYLES: Record<
   CardRarity,
@@ -122,31 +130,131 @@ export function EmeraldGeomIcon({ className = 'w-3.5 h-3.5' }: { className?: str
   );
 }
 
-function CrateGeomIcon({ crateId, color }: { crateId: GachaCrateId; color: string }) {
-  if (crateId === 'wooden') {
+function WeaponGeomIcon({ weaponId, color }: { weaponId: WeaponId; color: string }) {
+  if (weaponId === 'shotgun') {
     return (
-      <svg viewBox="0 0 36 36" fill="none" className="w-9 h-9 shrink-0" aria-hidden="true">
-        <rect x="4" y="8" width="28" height="22" rx="3" stroke={color} strokeWidth="2" fill={color} fillOpacity="0.12" />
-        <path d="M4 15H32M11 8V30M25 8V30" stroke={color} strokeWidth="1.4" strokeOpacity="0.7" />
-        <rect x="15" y="13" width="6" height="5" rx="1" fill={color} />
+      <svg viewBox="0 0 32 32" fill="none" className="w-7 h-7 shrink-0" aria-hidden="true">
+        <path
+          d="M4 17H28V20H18L15 24H10L11 20H4V17Z"
+          stroke={color}
+          strokeWidth="1.8"
+          strokeLinejoin="round"
+          fill={color}
+          fillOpacity="0.16"
+        />
+        <path d="M10 14H25" stroke={color} strokeWidth="1.8" strokeLinecap="round" />
       </svg>
     );
   }
-  if (crateId === 'iron') {
+  if (weaponId === 'rifle') {
     return (
-      <svg viewBox="0 0 36 36" fill="none" className="w-9 h-9 shrink-0" aria-hidden="true">
-        <polygon
-          points="7,6 29,6 33,12 33,28 29,31 7,31 3,28 3,12"
+      <svg viewBox="0 0 32 32" fill="none" className="w-7 h-7 shrink-0" aria-hidden="true">
+        <path
+          d="M3 15H29V18H21L22 24H18L17 18H11L9 23H5L6 18H3V15Z"
+          stroke={color}
+          strokeWidth="1.8"
+          strokeLinejoin="round"
+          fill={color}
+          fillOpacity="0.16"
+        />
+        <path d="M13 12H20" stroke={color} strokeWidth="1.8" strokeLinecap="round" />
+      </svg>
+    );
+  }
+  if (weaponId === 'barbed_whip') {
+    return (
+      <svg viewBox="0 0 32 32" fill="none" className="w-7 h-7 shrink-0" aria-hidden="true">
+        <path
+          d="M6 25C10 21 10 13 16 11C21 9 24 14 26 7"
           stroke={color}
           strokeWidth="2"
+          strokeLinecap="round"
+        />
+        <path
+          d="M12 14L14 11M18 11L20 14M23 11L26 12"
+          stroke={color}
+          strokeWidth="1.5"
+          strokeLinecap="round"
+        />
+      </svg>
+    );
+  }
+  if (weaponId === 'devils_roulette') {
+    return (
+      <svg viewBox="0 0 32 32" fill="none" className="w-7 h-7 shrink-0" aria-hidden="true">
+        <circle
+          cx="16"
+          cy="16"
+          r="9"
+          stroke={color}
+          strokeWidth="1.8"
           fill={color}
           fillOpacity="0.14"
         />
-        <path d="M3 14H33M18 14V31" stroke={color} strokeWidth="1.5" strokeOpacity="0.7" />
-        <polygon points="18,11 22,15 18,19 14,15" fill={color} />
+        <circle cx="16" cy="10.5" r="1.5" fill={color} />
+        <circle cx="20.8" cy="13.5" r="1.3" stroke={color} strokeWidth="1.2" />
+        <circle cx="20.8" cy="19" r="1.3" stroke={color} strokeWidth="1.2" />
+        <circle cx="16" cy="21.5" r="1.3" stroke={color} strokeWidth="1.2" />
+        <circle cx="11.2" cy="19" r="1.3" stroke={color} strokeWidth="1.2" />
+        <circle cx="11.2" cy="13.5" r="1.3" stroke={color} strokeWidth="1.2" />
       </svg>
     );
   }
+  if (weaponId === 'flamethrower') {
+    return (
+      <svg viewBox="0 0 32 32" fill="none" className="w-7 h-7 shrink-0" aria-hidden="true">
+        <path
+          d="M4 18H19V22H10L8 25H5L6 22H4V18Z"
+          stroke={color}
+          strokeWidth="1.8"
+          fill={color}
+          fillOpacity="0.14"
+        />
+        <path
+          d="M21 15C24 12 28 14 27 19C26 22 22 22 21 19C20 17 20 16 21 15Z"
+          stroke={color}
+          strokeWidth="1.6"
+          fill={color}
+          fillOpacity="0.28"
+        />
+      </svg>
+    );
+  }
+  // Pistol
+  return (
+    <svg viewBox="0 0 32 32" fill="none" className="w-7 h-7 shrink-0" aria-hidden="true">
+      <path
+        d="M7 13H24V17H14L12 24H8L9.5 17H7V13Z"
+        stroke={color}
+        strokeWidth="1.8"
+        strokeLinejoin="round"
+        fill={color}
+        fillOpacity="0.14"
+      />
+    </svg>
+  );
+}
+
+function RoomItemGeomIcon({ itemId, color }: { itemId: RoomUpgradeItemId; color: string }) {
+  if (itemId === 'bed') {
+    return (
+      <svg viewBox="0 0 32 32" fill="none" className="w-7 h-7 shrink-0" aria-hidden="true">
+        <rect x="3" y="14" width="26" height="10" rx="2" stroke={color} strokeWidth="1.8" fill={color} fillOpacity="0.14" />
+        <rect x="6" y="10" width="8" height="4" rx="1" stroke={color} strokeWidth="1.5" />
+        <path d="M5 24V27M27 24V27" stroke={color} strokeWidth="2" strokeLinecap="round" />
+      </svg>
+    );
+  }
+  return (
+    <svg viewBox="0 0 32 32" fill="none" className="w-7 h-7 shrink-0" aria-hidden="true">
+      <rect x="7" y="4" width="18" height="24" rx="2" stroke={color} strokeWidth="1.8" fill={color} fillOpacity="0.14" />
+      <path d="M7 11H25M7 21H25" stroke={color} strokeWidth="1.2" strokeOpacity="0.7" />
+      <circle cx="21" cy="16" r="1.8" fill={color} />
+    </svg>
+  );
+}
+
+function CrateGeomIcon({ color }: { color: string }) {
   return (
     <svg viewBox="0 0 36 36" fill="none" className="w-9 h-9 shrink-0" aria-hidden="true">
       <polygon
@@ -161,90 +269,6 @@ function CrateGeomIcon({ crateId, color }: { crateId: GachaCrateId; color: strin
     </svg>
   );
 }
-
-function RoomItemGeomIcon({ itemId, color }: { itemId: RoomUpgradeItemId; color: string }) {
-  if (itemId === 'bed') {
-    return (
-      <svg viewBox="0 0 32 32" fill="none" className="w-8 h-8 shrink-0" aria-hidden="true">
-        <rect x="3" y="14" width="26" height="10" rx="2" stroke={color} strokeWidth="1.8" fill={color} fillOpacity="0.14" />
-        <rect x="6" y="10" width="8" height="4" rx="1" stroke={color} strokeWidth="1.5" />
-        <path d="M5 24V27M27 24V27" stroke={color} strokeWidth="2" strokeLinecap="round" />
-      </svg>
-    );
-  }
-  return (
-    <svg viewBox="0 0 32 32" fill="none" className="w-8 h-8 shrink-0" aria-hidden="true">
-      <rect x="7" y="4" width="18" height="24" rx="2" stroke={color} strokeWidth="1.8" fill={color} fillOpacity="0.14" />
-      <path d="M7 11H25M7 21H25" stroke={color} strokeWidth="1.2" strokeOpacity="0.7" />
-      <circle cx="21" cy="16" r="1.8" fill={color} />
-    </svg>
-  );
-}
-
-function GearGeomIcon({ gearId, color }: { gearId: BlackMarketGearId; color: string }) {
-  if (gearId === 'speed_boots') {
-    return (
-      <svg viewBox="0 0 32 32" fill="none" className="w-7 h-7 shrink-0" aria-hidden="true">
-        <path
-          d="M9 6H17V17L25 20V25H7V18L9 6Z"
-          stroke={color}
-          strokeWidth="1.8"
-          strokeLinejoin="round"
-          fill={color}
-          fillOpacity="0.15"
-        />
-        <path d="M4 11H7M3 15H6" stroke={color} strokeWidth="1.6" strokeLinecap="round" />
-      </svg>
-    );
-  }
-  if (gearId === 'armored_vest') {
-    return (
-      <svg viewBox="0 0 32 32" fill="none" className="w-7 h-7 shrink-0" aria-hidden="true">
-        <path
-          d="M10 5L13 8H19L22 5L26 9L24 14V26H8V14L6 9L10 5Z"
-          stroke={color}
-          strokeWidth="1.8"
-          strokeLinejoin="round"
-          fill={color}
-          fillOpacity="0.15"
-        />
-        <path d="M12 14H20M12 19H20" stroke={color} strokeWidth="1.4" strokeLinecap="round" />
-      </svg>
-    );
-  }
-  if (gearId === 'shotgun') {
-    return (
-      <svg viewBox="0 0 32 32" fill="none" className="w-7 h-7 shrink-0" aria-hidden="true">
-        <path
-          d="M4 17H28V20H18L15 24H10L11 20H4V17Z"
-          stroke={color}
-          strokeWidth="1.8"
-          strokeLinejoin="round"
-          fill={color}
-          fillOpacity="0.18"
-        />
-        <path d="M10 14H25" stroke={color} strokeWidth="1.8" strokeLinecap="round" />
-      </svg>
-    );
-  }
-  return (
-    <svg viewBox="0 0 32 32" fill="none" className="w-7 h-7 shrink-0" aria-hidden="true">
-      <path
-        d="M3 15H29V18H21L22 24H18L17 18H11L9 23H5L6 18H3V15Z"
-        stroke={color}
-        strokeWidth="1.8"
-        strokeLinejoin="round"
-        fill={color}
-        fillOpacity="0.18"
-      />
-      <path d="M13 12H20" stroke={color} strokeWidth="1.8" strokeLinecap="round" />
-    </svg>
-  );
-}
-
-// ============================================================================
-// Shared Notice Banner
-// ============================================================================
 
 function NoticeBanner({ message, onDismiss }: { message: string | null; onDismiss: () => void }) {
   if (!message) return null;
@@ -265,371 +289,1225 @@ function NoticeBanner({ message, onDismiss }: { message: string | null; onDismis
   );
 }
 
-// ============================================================================
-// 1. BLOOD KEY CRATE TAB (3 Crates + Open Animation/Popup + Direct Card Prices)
-// ============================================================================
-
-interface BloodKeyCratesTabProps {
+interface ShopTabProps {
   profile: PlayerProfile;
   onProfileChange: (next: PlayerProfile) => void;
 }
 
-export function BloodKeyCratesTab({ profile, onProfileChange }: BloodKeyCratesTabProps) {
+// ============================================================================
+// TAB 1: ARSENAL & LOADOUT (Weapons, 2nd Slot Unlock, Weapon Levels, Room Start)
+// ============================================================================
+
+export function ArsenalLoadoutTab({ profile, onProfileChange }: ShopTabProps) {
   const [notice, setNotice] = useState<string | null>(null);
-  const [openingCrate, setOpeningCrate] = useState<GachaCrateDef | null>(null);
-  const [rollPhase, setRollPhase] = useState<'idle' | 'shaking' | 'revealed'>('idle');
-  const [rollResult, setRollResult] = useState<GachaRollResult | null>(null);
+  const [showLegacyRoom, setShowLegacyRoom] = useState(false);
+
+  const slot1Def = getPermanentWeaponById(profile.equippedWeapons[0]);
+  const slot2Def = profile.equippedWeapons[1]
+    ? getPermanentWeaponById(profile.equippedWeapons[1])
+    : null;
+  const slot1Lv = Math.max(1, profile.weaponLevels[profile.equippedWeapons[0]] ?? 1);
+  const slot2Lv = profile.equippedWeapons[1]
+    ? Math.max(1, profile.weaponLevels[profile.equippedWeapons[1]] ?? 1)
+    : 1;
+
+  const canUnlockSlot2 =
+    !profile.secondWeaponSlotUnlocked &&
+    profile.level >= SECOND_WEAPON_SLOT_UNLOCK.requiredAccountLevel &&
+    profile.soulShards >= SECOND_WEAPON_SLOT_UNLOCK.shardCost &&
+    profile.emeralds >= SECOND_WEAPON_SLOT_UNLOCK.emeraldCost;
+
+  const handleUnlockSlot2 = () => {
+    const res = accountStorageService.unlockSecondWeaponSlot();
+    if (!res.ok) {
+      setNotice(res.error);
+      return;
+    }
+    onProfileChange(res.profile);
+    setNotice('2nd Weapon Slot unlocked! Equip any 2 weapons below.');
+  };
+
+  const handleUnlockWeapon = (weaponId: WeaponId) => {
+    const res = accountStorageService.unlockPermanentWeapon(weaponId);
+    if (!res.ok) {
+      setNotice(res.error);
+      return;
+    }
+    onProfileChange(res.profile);
+    const def = getPermanentWeaponById(weaponId);
+    setNotice(`${def?.name ?? weaponId} unlocked!`);
+  };
+
+  const handleEquipSlot = (slot: 0 | 1, weaponId: WeaponId | null) => {
+    const res = accountStorageService.equipWeaponSlot(slot, weaponId);
+    if (!res.ok) {
+      setNotice(res.error);
+      return;
+    }
+    onProfileChange(res.profile);
+    setNotice(null);
+  };
+
+  const handleUpgradeWeaponLevel = (weaponId: WeaponId) => {
+    const res = accountStorageService.upgradePermanentWeapon(weaponId);
+    if (!res.ok) {
+      setNotice(res.error);
+      return;
+    }
+    onProfileChange(res.profile);
+    const def = getPermanentWeaponById(weaponId);
+    setNotice(`${def?.name ?? weaponId} permanently upgraded to Lv.${res.newLevel}!`);
+  };
+
+  const handleUpgradeRoom = (itemId: RoomUpgradeItemId) => {
+    const res = accountStorageService.upgradeRoomItem(itemId);
+    if (!res.ok) {
+      setNotice(res.error);
+      return;
+    }
+    onProfileChange(res.profile);
+    setNotice(`Starting ${itemId === 'bed' ? 'Bed' : 'Door'} upgraded to Lv.${res.newLevel}!`);
+  };
+
+  return (
+    <div className="flex flex-col gap-3.5 pb-2" data-testid="market-tab-arsenal">
+      <NoticeBanner message={notice} onDismiss={() => setNotice(null)} />
+
+      {/* Active 2-Slot Match Loadout */}
+      <section className="flex flex-col gap-2">
+        <div className="flex items-center justify-between">
+          <h2 className="text-xs font-extrabold tracking-wide text-white">Active Loadout</h2>
+          <span className="text-[10px] text-slate-400">2 Simultaneous Slots</span>
+        </div>
+
+        <div className="grid grid-cols-2 gap-2">
+          {/* Slot 1 */}
+          <div className="p-2.5 rounded-xl bg-[#0e1a2b] border border-sky-500/45 flex flex-col justify-between gap-1.5 min-h-[82px]">
+            <div className="flex items-center justify-between">
+              <span className="text-[10px] font-bold text-sky-300">SLOT 1</span>
+              <span className="text-[10px] font-extrabold text-amber-300 tabular-nums">
+                Lv.{slot1Lv}
+              </span>
+            </div>
+            <div className="flex items-center gap-2 min-w-0">
+              {slot1Def && (
+                <WeaponGeomIcon weaponId={slot1Def.id} color={slot1Def.accentColor} />
+              )}
+              <div className="min-w-0">
+                <div className="text-xs font-extrabold text-white truncate">
+                  {slot1Def?.name ?? profile.equippedWeapons[0]}
+                </div>
+                <div className="text-[10px] text-slate-400 truncate">Primary Weapon</div>
+              </div>
+            </div>
+          </div>
+
+          {/* Slot 2 */}
+          {profile.secondWeaponSlotUnlocked ? (
+            <div
+              className={`p-2.5 rounded-xl border flex flex-col justify-between gap-1.5 min-h-[82px] ${
+                slot2Def
+                  ? 'bg-[#0e1a2b] border-emerald-500/45'
+                  : 'bg-[#090f1d] border-dashed border-white/15'
+              }`}
+            >
+              <div className="flex items-center justify-between gap-1">
+                <span className="text-[10px] font-bold text-emerald-300">SLOT 2</span>
+                {slot2Def ? (
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-[10px] font-extrabold text-amber-300 tabular-nums">
+                      Lv.{slot2Lv}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => handleEquipSlot(1, null)}
+                      className="text-[10px] font-bold text-slate-400 hover:text-rose-300 cursor-pointer"
+                    >
+                      Clear
+                    </button>
+                  </div>
+                ) : (
+                  <span className="text-[10px] font-semibold text-slate-500">Ready</span>
+                )}
+              </div>
+              {slot2Def ? (
+                <div className="flex items-center gap-2 min-w-0">
+                  <WeaponGeomIcon weaponId={slot2Def.id} color={slot2Def.accentColor} />
+                  <div className="min-w-0">
+                    <div className="text-xs font-extrabold text-white truncate">
+                      {slot2Def.name}
+                    </div>
+                    <div className="text-[10px] text-slate-400 truncate">Secondary Swap</div>
+                  </div>
+                </div>
+              ) : (
+                <div className="text-[10.5px] text-slate-500">Pick a 2nd weapon below</div>
+              )}
+            </div>
+          ) : (
+            <div className="p-2.5 rounded-xl bg-[#090f1d] border border-amber-500/35 flex flex-col justify-between gap-1.5 min-h-[82px]">
+              <div className="flex items-center justify-between">
+                <span className="text-[10px] font-bold text-amber-300">SLOT 2 LOCKED</span>
+                <span className="text-[10px] font-bold text-slate-400">
+                  Lv.{SECOND_WEAPON_SLOT_UNLOCK.requiredAccountLevel}+
+                </span>
+              </div>
+              <button
+                type="button"
+                data-testid="unlock-second-weapon-slot"
+                disabled={!canUnlockSlot2}
+                onClick={handleUnlockSlot2}
+                className={`w-full min-h-[34px] px-2 py-1 rounded-lg text-[10px] font-extrabold flex items-center justify-center gap-1.5 transition-transform active:scale-95 tabular-nums ${
+                  canUnlockSlot2
+                    ? 'bg-amber-500 hover:bg-amber-400 text-slate-950 cursor-pointer'
+                    : 'bg-slate-800 text-slate-400 cursor-not-allowed'
+                }`}
+              >
+                <ShardGeomIcon className="w-3 h-3" />
+                <span>
+                  {SECOND_WEAPON_SLOT_UNLOCK.shardCost} + {SECOND_WEAPON_SLOT_UNLOCK.emeraldCost}E
+                </span>
+              </button>
+            </div>
+          )}
+        </div>
+      </section>
+
+      {/* Permanent Weapon Catalog */}
+      <section className="flex flex-col gap-2">
+        <div className="flex items-center justify-between">
+          <h2 className="text-xs font-extrabold tracking-wide text-white">Arsenal Weapons</h2>
+          <span className="text-[10px] text-slate-400">Start Matches Upgraded</span>
+        </div>
+
+        <div className="flex flex-col gap-2">
+          {PERMANENT_WEAPON_CATALOG.map((w) => {
+            const unlocked = profile.unlockedWeapons.includes(w.id);
+            const inSlot1 = profile.equippedWeapons[0] === w.id;
+            const inSlot2 = profile.equippedWeapons[1] === w.id;
+            const curLv = Math.max(1, profile.weaponLevels[w.id] ?? 1);
+            const nextLv = curLv < PERMANENT_WEAPON_MAX_LEVEL ? curLv + 1 : null;
+            const upgradeCost = nextLv !== null ? getPermanentWeaponUpgradeCost(nextLv) : null;
+            const canAffordUpgrade = upgradeCost !== null && profile.soulShards >= upgradeCost;
+
+            const meetsLv = profile.level >= w.requiredAccountLevel;
+            const canAffordUnlock =
+              meetsLv &&
+              profile.soulShards >= w.shardCost &&
+              profile.emeralds >= w.emeraldCost;
+
+            return (
+              <div
+                key={w.id}
+                data-testid={`arsenal-weapon-${w.id}`}
+                className={`p-3 rounded-xl border flex flex-col gap-2 ${
+                  inSlot1 || inSlot2
+                    ? 'bg-[#0e1a2b] border-sky-400/55'
+                    : 'bg-[#0c1324] border-white/10'
+                }`}
+              >
+                <div className="flex items-start justify-between gap-2.5">
+                  <div className="flex items-start gap-2.5 min-w-0">
+                    <WeaponGeomIcon weaponId={w.id} color={w.accentColor} />
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <span className="text-xs font-extrabold text-white">{w.name}</span>
+                        {unlocked ? (
+                          <span className="text-[10px] font-extrabold text-amber-300 tabular-nums">
+                            Lv.{curLv}/{PERMANENT_WEAPON_MAX_LEVEL}
+                          </span>
+                        ) : (
+                          <span className="text-[10px] font-bold text-slate-400">
+                            Req Lv.{w.requiredAccountLevel}
+                          </span>
+                        )}
+                      </div>
+                      <p className="mt-0.5 text-[10.5px] text-slate-400 leading-snug">
+                        {w.summary}
+                      </p>
+                    </div>
+                  </div>
+
+                  {!unlocked && (
+                    <button
+                      type="button"
+                      data-testid={`unlock-weapon-${w.id}`}
+                      disabled={!canAffordUnlock}
+                      onClick={() => handleUnlockWeapon(w.id)}
+                      className={`shrink-0 min-h-[36px] px-2.5 py-1.5 rounded-lg text-[10.5px] font-extrabold whitespace-nowrap inline-flex items-center gap-1 transition-transform active:scale-95 tabular-nums ${
+                        canAffordUnlock
+                          ? 'bg-amber-500 hover:bg-amber-400 text-slate-950 cursor-pointer'
+                          : 'bg-slate-800 text-slate-500 cursor-not-allowed'
+                      }`}
+                    >
+                      {!meetsLv ? (
+                        <span>Lv.{w.requiredAccountLevel}</span>
+                      ) : w.shardCost === 0 && w.emeraldCost === 0 ? (
+                        <span>CLAIM FREE</span>
+                      ) : (
+                        <>
+                          {w.shardCost > 0 && (
+                            <span className="inline-flex items-center gap-0.5">
+                              <ShardGeomIcon className="w-3 h-3" />
+                              {w.shardCost}
+                            </span>
+                          )}
+                          {w.emeraldCost > 0 && (
+                            <span className="inline-flex items-center gap-0.5 text-emerald-950 font-black">
+                              {w.shardCost > 0 ? '+' : ''}
+                              {w.emeraldCost}E
+                            </span>
+                          )}
+                        </>
+                      )}
+                    </button>
+                  )}
+                </div>
+
+                {unlocked && (
+                  <div className="flex items-center justify-between gap-1.5 pt-1.5 border-t border-white/10">
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        data-testid={`equip-slot1-${w.id}`}
+                        disabled={inSlot1}
+                        onClick={() => handleEquipSlot(0, w.id)}
+                        className={`min-h-[30px] px-2.5 rounded-lg text-[10px] font-extrabold whitespace-nowrap transition-colors ${
+                          inSlot1
+                            ? 'bg-sky-600 text-white cursor-default'
+                            : 'bg-[#15223b] hover:bg-sky-600/40 text-slate-200 cursor-pointer'
+                        }`}
+                      >
+                        {inSlot1 ? 'SLOT 1 ✓' : 'EQUIP S1'}
+                      </button>
+
+                      {profile.secondWeaponSlotUnlocked && (
+                        <button
+                          type="button"
+                          data-testid={`equip-slot2-${w.id}`}
+                          disabled={inSlot2 || inSlot1}
+                          onClick={() => handleEquipSlot(1, w.id)}
+                          className={`min-h-[30px] px-2.5 rounded-lg text-[10px] font-extrabold whitespace-nowrap transition-colors ${
+                            inSlot2
+                              ? 'bg-emerald-600 text-white cursor-default'
+                              : inSlot1
+                                ? 'bg-slate-800/60 text-slate-500 cursor-not-allowed'
+                                : 'bg-[#15223b] hover:bg-emerald-600/40 text-slate-200 cursor-pointer'
+                          }`}
+                        >
+                          {inSlot2 ? 'SLOT 2 ✓' : 'EQUIP S2'}
+                        </button>
+                      )}
+                    </div>
+
+                    {upgradeCost !== null && nextLv !== null ? (
+                      <button
+                        type="button"
+                        data-testid={`upgrade-weapon-${w.id}`}
+                        disabled={!canAffordUpgrade}
+                        onClick={() => handleUpgradeWeaponLevel(w.id)}
+                        className={`min-h-[30px] px-2.5 rounded-lg text-[10px] font-extrabold whitespace-nowrap inline-flex items-center gap-1 tabular-nums transition-transform active:scale-95 ${
+                          canAffordUpgrade
+                            ? 'bg-amber-500/90 hover:bg-amber-400 text-slate-950 cursor-pointer'
+                            : 'bg-slate-800 text-slate-500 cursor-not-allowed'
+                        }`}
+                      >
+                        <ShardGeomIcon className="w-2.5 h-2.5" />
+                        <span>
+                          LV.{nextLv} · {upgradeCost.toLocaleString()} SS
+                        </span>
+                      </button>
+                    ) : (
+                      <span className="px-2 py-1 rounded-md bg-emerald-950/60 border border-emerald-500/40 text-[10px] font-extrabold text-emerald-300">
+                        MAX LV.{PERMANENT_WEAPON_MAX_LEVEL}
+                      </span>
+                    )}
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      </section>
+
+      {/* Collapsible Starting Room Upgrades (Bed & Door) */}
+      <section className="flex flex-col gap-2 pt-1 border-t border-white/10">
+        <button
+          type="button"
+          onClick={() => setShowLegacyRoom((v) => !v)}
+          className="flex items-center justify-between text-left py-1 cursor-pointer"
+        >
+          <span className="text-xs font-extrabold tracking-wide text-slate-200">
+            Starting Room Upgrades (Bed Lv.{profile.roomUpgrades.bed} · Door Lv.
+            {profile.roomUpgrades.door})
+          </span>
+          <span className="text-[10px] font-bold text-amber-300">
+            {showLegacyRoom ? 'Hide' : 'Show'}
+          </span>
+        </button>
+
+        {showLegacyRoom && (
+          <div className="flex flex-col gap-2">
+            {ROOM_UPGRADE_CATALOG.map((item) => {
+              const curLv = profile.roomUpgrades[item.id] ?? 1;
+              const info = getNextRoomUpgradeInfo(curLv, profile.level, profile.soulShards);
+              return (
+                <div
+                  key={item.id}
+                  className="p-2.5 rounded-xl bg-[#0c1324] border border-white/10 flex items-center justify-between gap-2"
+                >
+                  <div className="flex items-center gap-2 min-w-0">
+                    <RoomItemGeomIcon itemId={item.id} color={item.accentColor} />
+                    <div className="min-w-0">
+                      <div className="text-xs font-extrabold text-white">
+                        {item.name} · Lv.{info.currentLevel}/{ROOM_UPGRADE_MAX_LEVEL}
+                      </div>
+                      <div className="text-[10px] text-slate-400 truncate">{item.description}</div>
+                    </div>
+                  </div>
+                  {info.cappedByMaxLevel ? (
+                    <span className="text-[10px] font-extrabold text-emerald-300 shrink-0">MAX</span>
+                  ) : (
+                    <button
+                      type="button"
+                      data-testid={`upgrade-room-${item.id}`}
+                      disabled={!info.canUpgrade}
+                      onClick={() => handleUpgradeRoom(item.id)}
+                      className={`shrink-0 min-h-[32px] px-2.5 rounded-lg text-[10px] font-extrabold inline-flex items-center gap-1 tabular-nums ${
+                        info.canUpgrade
+                          ? 'bg-amber-500 hover:bg-amber-400 text-slate-950 cursor-pointer'
+                          : 'bg-slate-800 text-slate-500 cursor-not-allowed'
+                      }`}
+                    >
+                      {info.cappedByAccountLevel ? (
+                        <span>Lv.{info.requiredAccountLevel}</span>
+                      ) : (
+                        <>
+                          <ShardGeomIcon className="w-2.5 h-2.5" />
+                          <span>{info.shardCost} SS</span>
+                        </>
+                      )}
+                    </button>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </section>
+    </div>
+  );
+}
+
+// ============================================================================
+// TAB 2: SURVIVAL TALENTS (6 Talents, Zero Raw Turret/Weapon DMG Boosts)
+// ============================================================================
+
+export function SurvivalTalentsTab({ profile, onProfileChange }: ShopTabProps) {
+  const [notice, setNotice] = useState<string | null>(null);
+
+  const handleUpgradeTalent = (talentId: SurvivalTalentId) => {
+    const res = accountStorageService.upgradeSurvivalTalent(talentId);
+    if (!res.ok) {
+      setNotice(res.error);
+      return;
+    }
+    onProfileChange(res.profile);
+    const def = SURVIVAL_TALENT_CATALOG.find((t) => t.id === talentId);
+    setNotice(`${def?.name ?? talentId} upgraded to Lv.${res.newLevel}!`);
+  };
+
+  return (
+    <div className="flex flex-col gap-3 pb-2" data-testid="market-tab-talents">
+      <NoticeBanner message={notice} onDismiss={() => setNotice(null)} />
+
+      <div className="flex items-center justify-between">
+        <div>
+          <h2 className="text-xs font-extrabold tracking-wide text-white">Survival Talents</h2>
+          <p className="text-[10px] text-slate-400">
+            Utility, scouting, dash cooldown &amp; Smuggler Pocket caps
+          </p>
+        </div>
+        <span className="text-[10px] font-bold text-amber-300">6 Talents</span>
+      </div>
+
+      <div className="flex flex-col gap-2">
+        {SURVIVAL_TALENT_CATALOG.map((talent) => {
+          const curLv = Math.max(0, profile.talents[talent.id] ?? 0);
+          const effectiveLv =
+            talent.id === 'smuggler_pocket' && profile.level >= 5 ? Math.max(1, curLv) : curLv;
+          const isMaxed = effectiveLv >= talent.maxLevel;
+          const nextTier = !isMaxed ? talent.tiers[effectiveLv] : null;
+          const curBonus = effectiveLv > 0 ? talent.tiers[effectiveLv - 1]?.bonusLabel : 'None';
+          const meetsAccountLv = nextTier
+            ? profile.level >= nextTier.requiredAccountLevel
+            : true;
+          const canAfford =
+            nextTier !== null &&
+            meetsAccountLv &&
+            profile.soulShards >= nextTier.shardCost &&
+            profile.emeralds >= nextTier.emeraldCost;
+
+          return (
+            <div
+              key={talent.id}
+              data-testid={`talent-card-${talent.id}`}
+              className="p-3 rounded-xl bg-[#0c1324] border border-white/10 flex flex-col gap-2"
+            >
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    <span
+                      style={{ backgroundColor: talent.accentColor }}
+                      className="w-2 h-2 rounded-full shrink-0"
+                    />
+                    <span className="text-xs font-extrabold text-white">{talent.name}</span>
+                    <span className="text-[10px] font-extrabold text-sky-300 tabular-nums">
+                      Lv.{effectiveLv}/{talent.maxLevel}
+                    </span>
+                  </div>
+                  <p className="mt-0.5 text-[10.5px] text-slate-400 leading-snug">
+                    {talent.description}
+                  </p>
+                </div>
+
+                {isMaxed || !nextTier ? (
+                  <span className="shrink-0 px-2.5 py-1.5 rounded-lg bg-emerald-950/65 border border-emerald-500/40 text-[10px] font-extrabold text-emerald-300">
+                    MAXED
+                  </span>
+                ) : (
+                  <button
+                    type="button"
+                    data-testid={`upgrade-talent-${talent.id}`}
+                    disabled={!canAfford}
+                    onClick={() => handleUpgradeTalent(talent.id)}
+                    className={`shrink-0 min-h-[36px] px-2.5 py-1.5 rounded-lg text-[10.5px] font-extrabold whitespace-nowrap inline-flex items-center gap-1 tabular-nums transition-transform active:scale-95 ${
+                      canAfford
+                        ? 'bg-amber-500 hover:bg-amber-400 text-slate-950 cursor-pointer'
+                        : 'bg-slate-800 text-slate-500 cursor-not-allowed'
+                    }`}
+                  >
+                    {!meetsAccountLv ? (
+                      <span>Req Lv.{nextTier.requiredAccountLevel}</span>
+                    ) : nextTier.shardCost === 0 && nextTier.emeraldCost === 0 ? (
+                      <span>FREE LV.{nextTier.level}</span>
+                    ) : (
+                      <>
+                        {nextTier.shardCost > 0 && (
+                          <span className="inline-flex items-center gap-0.5">
+                            <ShardGeomIcon className="w-3 h-3" />
+                            {nextTier.shardCost}
+                          </span>
+                        )}
+                        {nextTier.emeraldCost > 0 && (
+                          <span className="inline-flex items-center gap-0.5">
+                            +{nextTier.emeraldCost}E
+                          </span>
+                        )}
+                      </>
+                    )}
+                  </button>
+                )}
+              </div>
+
+              {/* Level Pips & Current -> Next Bonus */}
+              <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-white/10">
+                <div className="flex items-center gap-1">
+                  {Array.from({ length: talent.maxLevel }, (_, idx) => {
+                    const filled = idx < effectiveLv;
+                    return (
+                      <span
+                        key={idx}
+                        className={`h-1.5 w-4 rounded-sm ${
+                          filled ? 'bg-amber-400' : 'bg-slate-800'
+                        }`}
+                      />
+                    );
+                  })}
+                </div>
+                <div className="text-[10px] font-bold tabular-nums text-slate-300">
+                  <span>Now: {curBonus}</span>
+                  {nextTier && (
+                    <span className="text-emerald-300"> · Next: {nextTier.bonusLabel}</span>
+                  )}
+                </div>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+// ============================================================================
+// TAB 3: CONTRABAND & EXCHANGE (Carry-In Slider, 3 Single-Use Items, Exchange)
+// ============================================================================
+
+export function ContrabandExchangeTab({ profile, onProfileChange }: ShopTabProps) {
+  const [notice, setNotice] = useState<string | null>(null);
+  const smugglerCap = getSmugglerPocketCap(profile.talents, profile.level);
+  const maxSlider = Math.max(0, Math.min(smugglerCap, profile.emeralds));
+  const clampedCarryIn = Math.max(0, Math.min(maxSlider, profile.carryInEmeralds));
+
+  const handleSetCarryIn = (nextVal: number) => {
+    const res = accountStorageService.setCarryInEmeralds(nextVal);
+    if (!res.ok) {
+      setNotice(res.error);
+      return;
+    }
+    onProfileChange(res.profile);
+    setNotice(null);
+  };
+
+  const handleBuyContraband = (id: ContrabandId) => {
+    const res = accountStorageService.buyContraband(id, true);
+    if (!res.ok) {
+      setNotice(res.error);
+      return;
+    }
+    onProfileChange(res.profile);
+    const def = getContrabandById(id);
+    setNotice(`Purchased & armed ${def?.name ?? id} for next match!`);
+  };
+
+  const handleToggleContraband = (id: ContrabandId, currentlyArmed: boolean) => {
+    const res = accountStorageService.equipContraband(currentlyArmed ? null : id);
+    if (!res.ok) {
+      setNotice(res.error);
+      return;
+    }
+    onProfileChange(res.profile);
+    setNotice(null);
+  };
+
+  const handleExchange = (conversionId: EmeraldConversionId) => {
+    const res = accountStorageService.convertEmeralds(conversionId, 1);
+    if (!res.ok) {
+      setNotice(res.error);
+      return;
+    }
+    onProfileChange(res.profile);
+    const label =
+      res.rewardType === 'soulShards'
+        ? `+${res.rewardAmount} Soul Shards`
+        : `+${res.rewardAmount} Blood Key`;
+    setNotice(`Converted ${res.emeraldsSpent}E -> ${label}`);
+  };
+
+  return (
+    <div className="flex flex-col gap-3.5 pb-2" data-testid="market-tab-contraband">
+      <NoticeBanner message={notice} onDismiss={() => setNotice(null)} />
+
+      {/* Pre-Match Emerald Carry-In */}
+      <section className="p-3 rounded-xl bg-[#0c1324] border border-emerald-500/35 flex flex-col gap-2">
+        <div className="flex items-center justify-between gap-2">
+          <div>
+            <h2 className="text-xs font-extrabold text-white">Pre-Match Emerald Carry-In</h2>
+            <p className="text-[10px] text-slate-400">
+              Smuggler Pocket Cap: {smugglerCap}E · Banked: {profile.emeralds}E
+            </p>
+          </div>
+          <span
+            data-testid="carry-in-value"
+            className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-emerald-950/70 border border-emerald-500/40 text-xs font-extrabold text-emerald-300 tabular-nums"
+          >
+            <EmeraldGeomIcon className="w-3.5 h-3.5" />
+            {clampedCarryIn}/{smugglerCap}E
+          </span>
+        </div>
+
+        {/* Red High-Stakes Warning */}
+        <div className="px-2.5 py-1.5 rounded-lg bg-rose-950/75 border border-rose-500/45 text-[10px] font-bold text-rose-200 leading-snug">
+          RISK WARNING: Carried Emeralds burn forever on defeat! Unspent Emeralds extract only on
+          Victory.
+        </div>
+
+        {smugglerCap <= 0 ? (
+          <div className="text-[10.5px] font-semibold text-amber-300">
+            Smuggler Pocket unlocks at Account Lv.5 to bring banked Emeralds into the match.
+          </div>
+        ) : (
+          <div className="flex items-center gap-2 pt-0.5">
+            <button
+              type="button"
+              data-testid="carry-in-minus"
+              disabled={clampedCarryIn <= 0}
+              onClick={() => handleSetCarryIn(clampedCarryIn - 1)}
+              className="w-9 h-9 rounded-lg bg-[#141f36] border border-white/10 text-sm font-extrabold text-white disabled:opacity-35 cursor-pointer disabled:cursor-not-allowed"
+            >
+              -
+            </button>
+            <input
+              type="range"
+              aria-label="Carry-in Emeralds"
+              min={0}
+              max={maxSlider}
+              step={1}
+              value={clampedCarryIn}
+              disabled={maxSlider <= 0}
+              onChange={(e) => handleSetCarryIn(Number(e.target.value))}
+              className="flex-1 accent-emerald-400 cursor-pointer"
+            />
+            <button
+              type="button"
+              data-testid="carry-in-plus"
+              disabled={clampedCarryIn >= maxSlider}
+              onClick={() => handleSetCarryIn(clampedCarryIn + 1)}
+              className="w-9 h-9 rounded-lg bg-[#141f36] border border-white/10 text-sm font-extrabold text-white disabled:opacity-35 cursor-pointer disabled:cursor-not-allowed"
+            >
+              +
+            </button>
+          </div>
+        )}
+      </section>
+
+      {/* Single-Use Contraband (Max 1 Active) */}
+      <section className="flex flex-col gap-2">
+        <div className="flex items-center justify-between">
+          <h2 className="text-xs font-extrabold tracking-wide text-white">
+            Single-Use Contraband
+          </h2>
+          <span className="text-[10px] text-slate-400">Max 1 Armed per Match</span>
+        </div>
+
+        <div className="flex flex-col gap-2">
+          {CONTRABAND_CATALOG.map((item) => {
+            const count = profile.contrabandStash[item.id] ?? 0;
+            const armed = profile.equippedContraband === item.id;
+            const canBuy = profile.emeralds >= item.emeraldCost;
+            return (
+              <div
+                key={item.id}
+                data-testid={`contraband-card-${item.id}`}
+                className={`p-3 rounded-xl border flex flex-col gap-2 ${
+                  armed
+                    ? 'bg-[#0e1e26] border-emerald-400/65'
+                    : 'bg-[#0c1324] border-white/10'
+                }`}
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      <span
+                        style={{ backgroundColor: item.accentColor }}
+                        className="w-2 h-2 rounded-full shrink-0"
+                      />
+                      <span className="text-xs font-extrabold text-white">{item.name}</span>
+                      <span className="text-[10px] font-bold text-slate-300 tabular-nums">
+                        · Stock: {count}
+                      </span>
+                    </div>
+                    <p className="mt-0.5 text-[10.5px] text-slate-400 leading-snug">
+                      {item.description}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex items-center justify-end gap-2 pt-1 border-t border-white/10">
+                  <button
+                    type="button"
+                    data-testid={`buy-contraband-${item.id}`}
+                    disabled={!canBuy}
+                    onClick={() => handleBuyContraband(item.id)}
+                    className={`min-h-[32px] px-3 rounded-lg text-[10.5px] font-extrabold inline-flex items-center gap-1 tabular-nums transition-transform active:scale-95 ${
+                      canBuy
+                        ? 'bg-emerald-500 hover:bg-emerald-400 text-slate-950 cursor-pointer'
+                        : 'bg-slate-800 text-slate-500 cursor-not-allowed'
+                    }`}
+                  >
+                    <EmeraldGeomIcon className="w-3 h-3" />
+                    <span>BUY · {item.emeraldCost}E</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    data-testid={`equip-contraband-${item.id}`}
+                    disabled={count <= 0 && !armed}
+                    onClick={() => handleToggleContraband(item.id, armed)}
+                    className={`min-h-[32px] px-3 rounded-lg text-[10.5px] font-extrabold transition-colors ${
+                      armed
+                        ? 'bg-sky-600 hover:bg-sky-500 text-white cursor-pointer'
+                        : count > 0
+                          ? 'bg-[#17253e] hover:bg-sky-600/40 text-slate-100 cursor-pointer'
+                          : 'bg-slate-800/60 text-slate-500 cursor-not-allowed'
+                    }`}
+                  >
+                    {armed ? 'ARMED ✓' : 'ARM'}
+                  </button>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </section>
+
+      {/* 1-Tap Emerald Exchange */}
+      <section className="flex flex-col gap-2">
+        <div className="flex items-center justify-between">
+          <h2 className="text-xs font-extrabold tracking-wide text-white">Emerald Exchange</h2>
+          <span className="text-[10px] text-slate-400">1-Tap Instant Convert</span>
+        </div>
+
+        <div className="grid grid-cols-2 gap-2">
+          {MENU_BLACK_MARKET_CONVERSION_LIST.map((conv) => {
+            const canAfford = profile.emeralds >= conv.emeraldCost;
+            const isShards = conv.rewardType === 'soulShards';
+            return (
+              <button
+                key={conv.id}
+                type="button"
+                data-testid={`exchange-${conv.id}`}
+                disabled={!canAfford}
+                onClick={() => handleExchange(conv.id)}
+                className={`p-3 rounded-xl border flex flex-col items-center justify-center gap-1 text-center transition-transform active:scale-95 tabular-nums ${
+                  canAfford
+                    ? 'bg-[#0c1324] border-emerald-500/45 hover:border-emerald-400 cursor-pointer'
+                    : 'bg-[#090e1a] border-white/10 opacity-55 cursor-not-allowed'
+                }`}
+              >
+                <span
+                  className={`text-xs font-extrabold ${
+                    isShards ? 'text-amber-300' : 'text-rose-300'
+                  }`}
+                >
+                  {isShards
+                    ? `+${conv.rewardAmount} Soul Shards`
+                    : `+${conv.rewardAmount} Blood Key`}
+                </span>
+                <span className="inline-flex items-center gap-1 text-[10.5px] font-bold text-emerald-300">
+                  <EmeraldGeomIcon className="w-3 h-3" />
+                  Pay {conv.emeraldCost}E
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      </section>
+    </div>
+  );
+}
+
+// ============================================================================
+// TAB 4: BLOOD KEY VAULT (0%-Dupe Contract Crate, Direct Contract Buy, Cosmetics Crate)
+// ============================================================================
+
+export function BloodKeyVaultTab({ profile, onProfileChange }: ShopTabProps) {
+  const [notice, setNotice] = useState<string | null>(null);
+  const [modalOpen, setModalOpen] = useState(false);
+  const [rolling, setRolling] = useState(false);
+  const [contractRoll, setContractRoll] = useState<GachaRollResult | null>(null);
+  const [cosmeticRoll, setCosmeticRoll] = useState<NightmareCosmeticDef | null>(null);
+  const [showVaultSkins, setShowVaultSkins] = useState(false);
   const timerRef = useRef<number | null>(null);
 
   useEffect(() => {
     return () => {
-      if (timerRef.current !== null) {
-        window.clearTimeout(timerRef.current);
-      }
+      if (timerRef.current !== null) window.clearTimeout(timerRef.current);
     };
   }, []);
 
-  const handleOpenCrate = useCallback(
-    (crate: GachaCrateDef) => {
-      const res = accountStorageService.openGachaCrate(crate.id);
-      if (!res.ok) {
-        setNotice(res.error);
-        return;
-      }
-      setNotice(null);
-      onProfileChange(res.profile);
-      setOpeningCrate(crate);
-      setRollResult(res.result);
-      setRollPhase('shaking');
+  const unownedContracts = getUnownedVaultContracts(profile.unlockedContractIds);
+  const unownedCosmetics = getUnownedVaultCosmetics(profile.unlockedCosmeticIds);
+  const vaultContracts = CURSED_CONTRACTS.filter((c) => !c.unlockedByDefault);
 
-      if (timerRef.current !== null) {
-        window.clearTimeout(timerRef.current);
-      }
-      const reducedMotion =
-        typeof window !== 'undefined' &&
-        window.matchMedia &&
-        window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-
-      timerRef.current = window.setTimeout(
-        () => {
-          setRollPhase('revealed');
-          timerRef.current = null;
-        },
-        reducedMotion ? 80 : 560,
-      );
-    },
-    [onProfileChange],
-  );
-
-  const handleCloseModal = useCallback(() => {
-    if (timerRef.current !== null) {
-      window.clearTimeout(timerRef.current);
-      timerRef.current = null;
+  const handleOpenContractCrate = () => {
+    const res = accountStorageService.openContractVaultCrate();
+    if (!res.ok) {
+      setNotice(res.error);
+      return;
     }
-    setRollPhase('idle');
-    setOpeningCrate(null);
-    setRollResult(null);
-  }, []);
+    onProfileChange(res.profile);
+    setCosmeticRoll(null);
+    setContractRoll(res.result);
+    setModalOpen(true);
+    setRolling(true);
+    if (timerRef.current !== null) window.clearTimeout(timerRef.current);
+    timerRef.current = window.setTimeout(() => setRolling(false), 550);
+  };
 
-  const handleDirectBuy = useCallback(
-    (contract: CursedContract) => {
-      const res = accountStorageService.buyCardWithBloodKeys(contract.id);
-      if (!res.ok) {
-        setNotice(res.error);
-        return;
-      }
+  const handleOpenCosmeticCrate = () => {
+    const res = accountStorageService.openCosmeticVaultCrate();
+    if (!res.ok) {
+      setNotice(res.error);
+      return;
+    }
+    onProfileChange(res.profile);
+    setContractRoll(null);
+    setCosmeticRoll(res.cosmetic);
+    setModalOpen(true);
+    setRolling(true);
+    if (timerRef.current !== null) window.clearTimeout(timerRef.current);
+    timerRef.current = window.setTimeout(() => setRolling(false), 550);
+  };
+
+  const handleDirectBuyContract = (contract: CursedContract) => {
+    const res = accountStorageService.buyCardWithBloodKeys(contract.id);
+    if (!res.ok) {
+      setNotice(res.error);
+      return;
+    }
+    onProfileChange(res.profile);
+    setNotice(`Unlocked ${contract.name} for ${res.price} Blood Keys!`);
+  };
+
+  const handleEquipVaultCosmetic = (cosmetic: NightmareCosmeticDef) => {
+    const res = accountStorageService.equipCosmetic(cosmetic.category, cosmetic.id);
+    if (res.ok) {
       onProfileChange(res.profile);
-      setNotice(`Unlocked ${contract.name} for ${res.price} Blood Keys.`);
-    },
-    [onProfileChange],
-  );
+      setNotice(`Equipped ${cosmetic.name}!`);
+    }
+  };
 
-  const ownedCount = CURSED_CONTRACTS.filter((c) =>
-    isContractUnlocked(c, profile.unlockedContractIds),
-  ).length;
+  const handleBuySoulShardSkin = (skinId: string) => {
+    const res = accountStorageService.buySkinWithSoulShards(skinId);
+    if (!res.ok) {
+      setNotice(res.error);
+      return;
+    }
+    onProfileChange(res.profile);
+    setNotice('Cosmetic unlocked & equipped!');
+  };
 
   return (
-    <div className="flex flex-col gap-4 pb-2">
+    <div className="flex flex-col gap-3.5 pb-2" data-testid="market-tab-vault">
       <NoticeBanner message={notice} onDismiss={() => setNotice(null)} />
 
-      {/* Gacha Crates Section */}
+      {/* Zero-Duplicate Blood Key Crates */}
       <section className="flex flex-col gap-2">
-        <div className="flex items-center justify-between gap-2">
-          <div>
-            <h2 className="text-xs font-extrabold tracking-wide text-white">Blood Key Crates</h2>
-            <p className="text-[10px] text-slate-400">
-              Duplicate cards auto-convert into 20–100 Soul Shards
-            </p>
+        <div className="flex items-center justify-between">
+          <h2 className="text-xs font-extrabold tracking-wide text-white">
+            Blood Key Vault Crates
+          </h2>
+          <span className="text-[10px] font-bold text-emerald-300">0% Duplicates</span>
+        </div>
+
+        {/* 3 BK Contract Crate */}
+        <div className="p-3 rounded-xl bg-[#0c1324] border border-rose-500/40 flex items-center justify-between gap-2.5">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <CrateGeomIcon color="#e11d48" />
+            <div className="min-w-0">
+              <div className="text-xs font-extrabold text-white">Contract Crate</div>
+              <div className="text-[10.5px] text-slate-400 leading-snug">
+                Guaranteed unowned Rare+ Contract ({unownedContracts.length} left)
+              </div>
+            </div>
           </div>
-          <span className="inline-flex items-center gap-1 text-[11px] font-bold text-rose-300 tabular-nums shrink-0 whitespace-nowrap">
-            <KeyGeomIcon className="w-3.5 h-3.5" />
-            {profile.bloodKeys} Keys
+          <button
+            type="button"
+            data-testid="open-crate-contract"
+            disabled={
+              unownedContracts.length === 0 ||
+              profile.bloodKeys < BLOOD_VAULT_PRICES.CONTRACT_CRATE
+            }
+            onClick={handleOpenContractCrate}
+            className={`shrink-0 min-h-[38px] px-3 rounded-lg text-[11px] font-extrabold inline-flex items-center gap-1 tabular-nums transition-transform active:scale-95 ${
+              unownedContracts.length > 0 &&
+              profile.bloodKeys >= BLOOD_VAULT_PRICES.CONTRACT_CRATE
+                ? 'bg-rose-600 hover:bg-rose-500 text-white cursor-pointer'
+                : 'bg-slate-800 text-slate-500 cursor-not-allowed'
+            }`}
+          >
+            <KeyGeomIcon className="w-3 h-3" />
+            <span>
+              {unownedContracts.length === 0
+                ? 'ALL OWNED'
+                : `${BLOOD_VAULT_PRICES.CONTRACT_CRATE} BK`}
+            </span>
+          </button>
+        </div>
+
+        {/* 4 BK Nightmare Cosmetics Crate */}
+        <div className="p-3 rounded-xl bg-[#0c1324] border border-purple-500/40 flex items-center justify-between gap-2.5">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <CrateGeomIcon color="#a855f7" />
+            <div className="min-w-0">
+              <div className="text-xs font-extrabold text-white">Nightmare Cosmetics Crate</div>
+              <div className="text-[10.5px] text-slate-400 leading-snug">
+                Unowned Door Skin, Bait Trail or Aura ({unownedCosmetics.length} left)
+              </div>
+            </div>
+          </div>
+          <button
+            type="button"
+            data-testid="open-crate-cosmetic"
+            disabled={
+              unownedCosmetics.length === 0 ||
+              profile.bloodKeys < BLOOD_VAULT_PRICES.COSMETIC_CRATE
+            }
+            onClick={handleOpenCosmeticCrate}
+            className={`shrink-0 min-h-[38px] px-3 rounded-lg text-[11px] font-extrabold inline-flex items-center gap-1 tabular-nums transition-transform active:scale-95 ${
+              unownedCosmetics.length > 0 &&
+              profile.bloodKeys >= BLOOD_VAULT_PRICES.COSMETIC_CRATE
+                ? 'bg-purple-600 hover:bg-purple-500 text-white cursor-pointer'
+                : 'bg-slate-800 text-slate-500 cursor-not-allowed'
+            }`}
+          >
+            <KeyGeomIcon className="w-3 h-3" />
+            <span>
+              {unownedCosmetics.length === 0
+                ? 'ALL OWNED'
+                : `${BLOOD_VAULT_PRICES.COSMETIC_CRATE} BK`}
+            </span>
+          </button>
+        </div>
+      </section>
+
+      {/* Direct Contract Unlock Picker (5 BK) */}
+      <section className="flex flex-col gap-2">
+        <div className="flex items-center justify-between">
+          <h2 className="text-xs font-extrabold tracking-wide text-white">
+            Direct Contract Unlocks
+          </h2>
+          <span className="text-[10px] text-rose-300 font-bold">
+            {BLOOD_VAULT_PRICES.DIRECT_CONTRACT_BUY} BK Each
           </span>
         </div>
 
         <div className="flex flex-col gap-2">
-          {GACHA_CRATE_LIST.map((crate) => {
-            const canAfford = profile.bloodKeys >= crate.bloodKeyCost;
+          {vaultContracts.map((contract) => {
+            const owned = isContractUnlocked(contract, profile.unlockedContractIds);
+            const mappedRarity = mapContractRarityToCardRarity(contract.rarity);
+            const style = RARITY_STYLES[mappedRarity];
+            const directPrice =
+              getDirectCardBloodKeyPrice(contract.rarity) ?? BLOOD_VAULT_PRICES.DIRECT_CONTRACT_BUY;
+            const canAfford = profile.bloodKeys >= directPrice;
+
             return (
               <div
-                key={crate.id}
-                style={{ borderColor: `${crate.accentColor}55` }}
-                className="flex flex-col gap-2.5 p-3 rounded-xl bg-[#0c1324] border"
+                key={contract.id}
+                data-testid={`vault-contract-${contract.id}`}
+                style={{ borderColor: owned ? `${style.color}55` : undefined }}
+                className="p-2.5 rounded-xl bg-[#0c1324] border border-white/10 flex items-center justify-between gap-2"
               >
-                <div className="flex items-center justify-between gap-2.5">
-                  <div className="flex items-center gap-2.5 min-w-0">
-                    <CrateGeomIcon crateId={crate.id} color={crate.accentColor} />
-                    <div className="min-w-0">
-                      <div className="text-xs font-extrabold text-white truncate">{crate.name}</div>
-                      <div className="text-[10px] text-slate-400 leading-snug">
-                        {crate.id === 'blood'
-                          ? 'Guaranteed Rare+ Contract · Zero Commons'
-                          : crate.id === 'iron'
-                            ? 'Boosted Rare & Epic odds'
-                            : 'Standard Cursed Contract crate'}
-                      </div>
-                    </div>
+                <div className="min-w-0">
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    <span
+                      style={{ color: style.color }}
+                      className="text-[9.5px] font-black uppercase tracking-wider"
+                    >
+                      {style.label}
+                    </span>
+                    <span className="text-xs font-extrabold text-white truncate">
+                      {contract.name}
+                    </span>
                   </div>
+                  <div className="text-[10px] text-emerald-300 font-semibold truncate">
+                    + {contract.boonText}
+                  </div>
+                  <div className="text-[10px] text-rose-300/90 font-semibold truncate">
+                    - {contract.curseText}
+                  </div>
+                </div>
 
+                {owned ? (
+                  <span className="shrink-0 px-2 py-1 rounded-md bg-emerald-950/70 border border-emerald-500/40 text-[10px] font-extrabold text-emerald-300">
+                    OWNED
+                  </span>
+                ) : (
                   <button
                     type="button"
-                    data-testid={`open-crate-${crate.id}`}
+                    data-testid={`buy-contract-${contract.id}`}
                     disabled={!canAfford}
-                    onClick={() => handleOpenCrate(crate)}
-                    className={`shrink-0 min-h-[40px] px-3 py-1.5 rounded-lg text-[11px] font-extrabold whitespace-nowrap inline-flex items-center gap-1.5 transition-transform active:scale-95 ${
+                    onClick={() => handleDirectBuyContract(contract)}
+                    className={`shrink-0 min-h-[34px] px-2.5 rounded-lg text-[10.5px] font-extrabold inline-flex items-center gap-1 tabular-nums transition-transform active:scale-95 ${
                       canAfford
                         ? 'bg-rose-600 hover:bg-rose-500 text-white cursor-pointer'
                         : 'bg-slate-800 text-slate-500 cursor-not-allowed'
                     }`}
                   >
                     <KeyGeomIcon className="w-3 h-3" />
-                    <span>OPEN · {crate.bloodKeyCost}</span>
+                    <span>{directPrice} BK</span>
                   </button>
-                </div>
-
-                {/* Drop-rate badges */}
-                <div
-                  className="grid grid-cols-4 gap-1.5 pt-2 border-t border-white/10 text-center tabular-nums"
-                  aria-label={`${crate.name} drop rates`}
-                >
-                  {(['common', 'rare', 'epic', 'legendary'] as const).map((rarityKey) => {
-                    const pct = crate.odds[rarityKey];
-                    const style = RARITY_STYLES[rarityKey];
-                    return (
-                      <div
-                        key={rarityKey}
-                        style={{
-                          borderColor: pct > 0 ? style.border : 'rgba(255,255,255,0.06)',
-                          backgroundColor: pct > 0 ? style.bg : 'rgba(15,23,42,0.45)',
-                        }}
-                        className="rounded-md border px-1 py-1"
-                      >
-                        <div
-                          style={{ color: pct > 0 ? style.color : '#475569' }}
-                          className="text-[9px] font-extrabold tracking-wide leading-none"
-                        >
-                          {style.label}
-                        </div>
-                        <div
-                          className={`mt-0.5 text-[11px] font-bold leading-none ${
-                            pct > 0 ? 'text-white' : 'text-slate-600'
-                          }`}
-                        >
-                          {pct}%
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
+                )}
               </div>
             );
           })}
         </div>
       </section>
 
-      {/* Direct Card Purchase Catalog (100 / 150 / 200 Blood Keys) */}
-      <section className="flex flex-col gap-2">
-        <div className="flex items-center justify-between gap-2">
-          <div>
-            <h2 className="text-xs font-extrabold tracking-wide text-white">Direct Card Vault</h2>
-            <p className="text-[10px] text-slate-400">
-              Rare 100 · Epic 150 · Legendary 200 Keys
-            </p>
-          </div>
-          <span className="text-[11px] font-bold text-slate-400 tabular-nums whitespace-nowrap">
-            {ownedCount}/{CURSED_CONTRACTS.length} Owned
+      {/* Collapsible Unlocked Vault & Shard Cosmetics */}
+      <section className="flex flex-col gap-2 pt-1 border-t border-white/10">
+        <button
+          type="button"
+          onClick={() => setShowVaultSkins((v) => !v)}
+          className="flex items-center justify-between text-left py-1 cursor-pointer"
+        >
+          <span className="text-xs font-extrabold tracking-wide text-slate-200">
+            Vault &amp; Soul Shard Cosmetics
           </span>
-        </div>
+          <span className="text-[10px] font-bold text-purple-300">
+            {showVaultSkins ? 'Hide' : 'Show'}
+          </span>
+        </button>
 
-        <div className="grid grid-cols-2 gap-2">
-          {CURSED_CONTRACTS.map((contract) => {
-            const cardRarity = mapContractRarityToCardRarity(contract.rarity);
-            const rarityStyle = RARITY_STYLES[cardRarity];
-            const owned = isContractUnlocked(contract, profile.unlockedContractIds);
-            const directPrice = getDirectCardBloodKeyPrice(contract.rarity);
-            const canAfford = directPrice !== null && profile.bloodKeys >= directPrice;
-
-            return (
-              <div
-                key={contract.id}
-                style={{ borderColor: owned ? rarityStyle.border : 'rgba(255,255,255,0.1)' }}
-                className="flex flex-col justify-between p-2.5 rounded-xl bg-[#0c1324] border"
-              >
-                <div>
-                  <div
-                    style={{ color: rarityStyle.color }}
-                    className="text-[10px] font-extrabold tracking-wide"
-                  >
-                    {rarityStyle.label}
-                  </div>
-                  <div className="mt-0.5 text-xs font-extrabold text-white leading-tight">
-                    {contract.name}
-                  </div>
-                  <div className="mt-1.5 flex flex-col gap-0.5 text-[10px] leading-snug">
-                    <span className="text-emerald-400 font-semibold">+ {contract.boonText}</span>
-                    <span className="text-rose-400 font-semibold">- {contract.curseText}</span>
-                  </div>
-                </div>
-
-                <div className="mt-2 pt-1.5 border-t border-white/10">
-                  {owned ? (
-                    <div className="text-[10px] font-extrabold text-emerald-300 tracking-wide">
-                      OWNED
+        {showVaultSkins && (
+          <div className="flex flex-col gap-2">
+            {NIGHTMARE_VAULT_COSMETICS.map((c) => {
+              const owned = profile.unlockedCosmeticIds.includes(c.id);
+              const equipped = profile.equippedCosmetics[c.category] === c.id;
+              return (
+                <div
+                  key={c.id}
+                  className="p-2.5 rounded-xl bg-[#0c1324] border border-white/10 flex items-center justify-between gap-2"
+                >
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1.5">
+                      <span
+                        style={{ backgroundColor: c.accentColor }}
+                        className="w-2 h-2 rounded-full shrink-0"
+                      />
+                      <span className="text-xs font-extrabold text-white truncate">{c.name}</span>
                     </div>
-                  ) : directPrice !== null ? (
+                    <div className="text-[10px] text-slate-400 truncate">
+                      {SKIN_CATEGORY_LABELS[c.category]} · Vault Crate
+                    </div>
+                  </div>
+                  {owned ? (
                     <button
                       type="button"
-                      data-testid={`direct-buy-${contract.id}`}
-                      disabled={!canAfford}
-                      onClick={() => handleDirectBuy(contract)}
-                      className={`w-full min-h-[36px] px-2 py-1 rounded-lg text-[10px] font-extrabold whitespace-nowrap inline-flex items-center justify-center gap-1 transition-transform active:scale-95 tabular-nums ${
-                        canAfford
-                          ? 'bg-rose-600 hover:bg-rose-500 text-white cursor-pointer'
+                      onClick={() => handleEquipVaultCosmetic(c)}
+                      className={`shrink-0 px-2.5 py-1 rounded-lg text-[10px] font-extrabold cursor-pointer ${
+                        equipped
+                          ? 'bg-purple-600 text-white'
+                          : 'bg-slate-800 hover:bg-slate-700 text-slate-200'
+                      }`}
+                    >
+                      {equipped ? 'EQUIPPED' : 'EQUIP'}
+                    </button>
+                  ) : (
+                    <span className="shrink-0 text-[10px] font-bold text-slate-500">4 BK Crate</span>
+                  )}
+                </div>
+              );
+            })}
+
+            {SOUL_SHARD_SKINS.map((skin) => {
+              const owned = profile.unlockedCosmeticIds.includes(skin.id);
+              const equipped = profile.equippedCosmetics[skin.category] === skin.id;
+              const canBuy = profile.soulShards >= skin.shardCost;
+              return (
+                <div
+                  key={skin.id}
+                  className="p-2.5 rounded-xl bg-[#0c1324] border border-white/10 flex items-center justify-between gap-2"
+                >
+                  <div className="min-w-0">
+                    <div className="text-xs font-extrabold text-white truncate">{skin.name}</div>
+                    <div className="text-[10px] text-slate-400 truncate">
+                      {SKIN_CATEGORY_LABELS[skin.category]}
+                    </div>
+                  </div>
+                  {owned ? (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onProfileChange(
+                          accountStorageService.equipCosmetic(
+                            skin.category,
+                            equipped ? null : skin.id,
+                          ).ok
+                            ? accountStorageService.getProfile()
+                            : profile,
+                        )
+                      }
+                      className={`shrink-0 px-2.5 py-1 rounded-lg text-[10px] font-extrabold cursor-pointer ${
+                        equipped ? 'bg-sky-600 text-white' : 'bg-slate-800 text-slate-200'
+                      }`}
+                    >
+                      {equipped ? 'EQUIPPED' : 'EQUIP'}
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled={!canBuy}
+                      onClick={() => handleBuySoulShardSkin(skin.id)}
+                      className={`shrink-0 px-2.5 py-1 rounded-lg text-[10px] font-extrabold inline-flex items-center gap-1 tabular-nums ${
+                        canBuy
+                          ? 'bg-amber-500 text-slate-950 cursor-pointer'
                           : 'bg-slate-800 text-slate-500 cursor-not-allowed'
                       }`}
                     >
-                      <KeyGeomIcon className="w-3 h-3" />
-                      <span>BUY · {directPrice}</span>
+                      <ShardGeomIcon className="w-2.5 h-2.5" />
+                      <span>{skin.shardCost}</span>
                     </button>
-                  ) : null}
+                  )}
                 </div>
-              </div>
-            );
-          })}
-        </div>
+              );
+            })}
+          </div>
+        )}
       </section>
 
-      {/* Crate Open Animation & Result Popup */}
-      {rollPhase !== 'idle' && openingCrate && rollResult && (
+      {/* Crate Roll Reveal Modal */}
+      {modalOpen && (
         <div
           role="dialog"
           aria-modal="true"
-          aria-label="Crate Opening Result"
-          data-testid="crate-result-modal"
-          className="absolute inset-0 z-50 flex items-center justify-center bg-black/82 px-4"
+          aria-label="Vault Crate Opening"
+          onClick={() => !rolling && setModalOpen(false)}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 px-4"
         >
-          <div className="w-full max-w-[330px] rounded-2xl bg-[#0a1020] border border-white/15 p-4 text-center shadow-2xl">
-            {rollPhase === 'shaking' ? (
-              <div className="py-6 flex flex-col items-center gap-3">
-                <div
-                  style={{ borderColor: openingCrate.accentColor }}
-                  className="w-20 h-20 rounded-2xl border-2 bg-[#0f182e] flex items-center justify-center animate-bounce"
-                >
-                  <CrateGeomIcon crateId={openingCrate.id} color={openingCrate.accentColor} />
-                </div>
-                <div className="text-sm font-extrabold tracking-wide text-white">
-                  Unlocking {openingCrate.name}...
-                </div>
-                <div className="text-[11px] text-slate-400">Breaking seal</div>
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-[320px] rounded-2xl bg-[#0b1222] border border-white/15 p-4 text-center flex flex-col items-center gap-3 shadow-2xl"
+          >
+            <div className="text-[10px] font-bold tracking-widest uppercase text-slate-400">
+              {rolling ? 'Unlocking Blood Vault...' : '0% Duplicate Guarantee'}
+            </div>
+
+            {rolling ? (
+              <div className="py-6 flex flex-col items-center gap-2 animate-pulse">
+                <CrateGeomIcon color={cosmeticRoll ? '#a855f7' : '#e11d48'} />
+                <div className="text-xs font-extrabold text-amber-300">Breaking the Seal...</div>
               </div>
-            ) : (
-              (() => {
-                const rarityStyle = RARITY_STYLES[rollResult.rolledRarity];
-                const canOpenAgain = profile.bloodKeys >= openingCrate.bloodKeyCost;
-                return (
-                  <div className="flex flex-col gap-3">
-                    <div className="text-[10px] font-bold tracking-wider text-slate-400">
-                      {openingCrate.name.toUpperCase()} RESULT
-                    </div>
+            ) : contractRoll ? (
+              <div className="w-full p-3 rounded-xl border border-white/15 bg-[#090e1a] flex flex-col gap-1.5 text-left">
+                <div
+                  style={{ color: RARITY_STYLES[contractRoll.rolledRarity].color }}
+                  className="text-[10px] font-black uppercase tracking-wider"
+                >
+                  {RARITY_STYLES[contractRoll.rolledRarity].label} CONTRACT
+                </div>
+                <div className="text-sm font-extrabold text-white">
+                  {contractRoll.card.name}
+                </div>
+                <div className="text-[11px] font-semibold text-emerald-300">
+                  + {contractRoll.card.boonText}
+                </div>
+                <div className="text-[11px] font-semibold text-rose-300">
+                  - {contractRoll.card.curseText}
+                </div>
+              </div>
+            ) : cosmeticRoll ? (
+              <div className="w-full p-3 rounded-xl border border-purple-500/45 bg-[#090e1a] flex flex-col gap-1.5 text-left">
+                <div className="text-[10px] font-black uppercase tracking-wider text-purple-300">
+                  {SKIN_CATEGORY_LABELS[cosmeticRoll.category]}
+                </div>
+                <div className="text-sm font-extrabold text-white">{cosmeticRoll.name}</div>
+                <p className="text-[11px] text-slate-300 leading-snug">
+                  {cosmeticRoll.description}
+                </p>
+                <button
+                  type="button"
+                  onClick={() => {
+                    handleEquipVaultCosmetic(cosmeticRoll);
+                    setModalOpen(false);
+                  }}
+                  className="mt-1 w-full min-h-[34px] rounded-lg bg-purple-600 hover:bg-purple-500 text-xs font-extrabold text-white cursor-pointer"
+                >
+                  Equip Immediately
+                </button>
+              </div>
+            ) : null}
 
-                    <div
-                      style={{
-                        borderColor: rarityStyle.border,
-                        backgroundColor: rarityStyle.bg,
-                      }}
-                      className="rounded-xl border p-3.5 text-left"
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <span
-                          style={{ color: rarityStyle.color }}
-                          className="text-[11px] font-extrabold tracking-wider"
-                        >
-                          {rarityStyle.label}
-                        </span>
-                        <span
-                          className={`text-[10px] font-extrabold tracking-wide ${
-                            rollResult.isDuplicate ? 'text-amber-300' : 'text-emerald-300'
-                          }`}
-                        >
-                          {rollResult.isDuplicate ? 'DUPLICATE' : 'NEW CARD'}
-                        </span>
-                      </div>
-
-                      <div className="mt-1 text-base font-extrabold text-white">
-                        {rollResult.card.name}
-                      </div>
-
-                      <div className="mt-2 flex flex-col gap-1 text-[11px]">
-                        <span className="text-emerald-300 font-semibold">
-                          + {rollResult.card.boonText}
-                        </span>
-                        <span className="text-rose-300 font-semibold">
-                          - {rollResult.card.curseText}
-                        </span>
-                      </div>
-                    </div>
-
-                    {rollResult.isDuplicate ? (
-                      <div className="rounded-xl bg-amber-500/12 border border-amber-400/40 px-3 py-2.5 flex items-center justify-between gap-2">
-                        <span className="text-[11px] font-bold text-amber-200">
-                          Duplicate Refund
-                        </span>
-                        <span className="inline-flex items-center gap-1 text-xs font-extrabold text-amber-300 tabular-nums whitespace-nowrap">
-                          <ShardGeomIcon className="w-3.5 h-3.5" />+
-                          {rollResult.duplicateSoulShards} Soul Shards
-                        </span>
-                      </div>
-                    ) : (
-                      <div className="rounded-xl bg-emerald-500/12 border border-emerald-400/40 px-3 py-2 text-[11px] font-bold text-emerald-300">
-                        Added permanently to your Cursed Contracts deck.
-                      </div>
-                    )}
-
-                    <div className="grid grid-cols-2 gap-2 pt-1">
-                      <button
-                        type="button"
-                        disabled={!canOpenAgain}
-                        onClick={() => handleOpenCrate(openingCrate)}
-                        className={`min-h-[42px] px-3 py-2 rounded-xl text-xs font-extrabold whitespace-nowrap inline-flex items-center justify-center gap-1 transition-transform active:scale-95 ${
-                          canOpenAgain
-                            ? 'bg-rose-600 hover:bg-rose-500 text-white cursor-pointer'
-                            : 'bg-slate-800 text-slate-500 cursor-not-allowed'
-                        }`}
-                      >
-                        <KeyGeomIcon className="w-3.5 h-3.5" />
-                        <span>AGAIN · {openingCrate.bloodKeyCost}</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={handleCloseModal}
-                        className="min-h-[42px] px-3 py-2 rounded-xl text-xs font-extrabold bg-slate-800 hover:bg-slate-700 text-white whitespace-nowrap cursor-pointer transition-transform active:scale-95"
-                      >
-                        COLLECT
-                      </button>
-                    </div>
-                  </div>
-                );
-              })()
+            {!rolling && (
+              <button
+                type="button"
+                onClick={() => setModalOpen(false)}
+                className="w-full min-h-[38px] rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-extrabold text-white cursor-pointer"
+              >
+                Continue
+              </button>
             )}
           </div>
         </div>
@@ -639,672 +1517,98 @@ export function BloodKeyCratesTab({ profile, onProfileChange }: BloodKeyCratesTa
 }
 
 // ============================================================================
-// 2. SOUL SHARD UPGRADE TAB (Room Items w/ Lv Cap + Skins + Watch Ad Hook)
+// UNIFIED 4-TAB MOBILE-FIRST MENU BLACK MARKET HUB
 // ============================================================================
 
-interface SoulShardUpgradesTabProps {
+interface MenuBlackMarketHubProps {
   profile: PlayerProfile;
   onProfileChange: (next: PlayerProfile) => void;
+  activeSubTab?: BlackMarketTabId;
+  onSubTabChange?: (tab: BlackMarketTabId) => void;
 }
 
-export function SoulShardUpgradesTab({ profile, onProfileChange }: SoulShardUpgradesTabProps) {
-  const [notice, setNotice] = useState<string | null>(null);
-  const [watchingAd, setWatchingAd] = useState(false);
+const MARKET_SUB_TABS: readonly { id: BlackMarketTabId; label: string }[] = [
+  { id: 'arsenal', label: 'Arsenal' },
+  { id: 'talents', label: 'Talents' },
+  { id: 'contraband', label: 'Contraband' },
+  { id: 'vault', label: 'Vault' },
+] as const;
 
-  const adStatus = accountStorageService.getWatchAdShardsStatus();
+export function MenuBlackMarketHub({
+  profile,
+  onProfileChange,
+  activeSubTab,
+  onSubTabChange,
+}: MenuBlackMarketHubProps) {
+  const [internalTab, setInternalTab] = useState<BlackMarketTabId>('arsenal');
+  const currentTab = activeSubTab ?? internalTab;
 
-  const handleWatchAd = useCallback(async () => {
-    if (watchingAd) return;
-    setWatchingAd(true);
-    setNotice(null);
-    try {
-      const res = await accountStorageService.watchAdForSoulShards();
-      if (res.ok) {
-        onProfileChange(res.profile);
-        setNotice(`+${res.shardsAwarded} Soul Shards claimed (${res.status.remaining} left today).`);
-      } else {
-        setNotice(res.error);
-      }
-    } finally {
-      setWatchingAd(false);
-    }
-  }, [onProfileChange, watchingAd]);
-
-  const handleUpgradeRoom = useCallback(
-    (itemId: RoomUpgradeItemId) => {
-      const res = accountStorageService.upgradeRoomItem(itemId);
-      if (!res.ok) {
-        setNotice(res.error);
-        return;
-      }
-      onProfileChange(res.profile);
-      setNotice(`Upgraded ${itemId === 'bed' ? 'Starting Bed' : 'Starting Door'} to Lv.${res.newLevel}.`);
+  const setTab = useCallback(
+    (tab: BlackMarketTabId) => {
+      if (onSubTabChange) onSubTabChange(tab);
+      else setInternalTab(tab);
     },
-    [onProfileChange],
+    [onSubTabChange],
   );
-
-  const handleBuySkin = useCallback(
-    (skinId: string, skinName: string) => {
-      const res = accountStorageService.buySkinWithSoulShards(skinId);
-      if (!res.ok) {
-        setNotice(res.error);
-        return;
-      }
-      onProfileChange(res.profile);
-      setNotice(`Unlocked ${skinName}.`);
-    },
-    [onProfileChange],
-  );
-
-  const handleEquipSkin = useCallback(
-    (category: Exclude<CosmeticCategory, 'prestigeTag'>, skinId: string, equipped: boolean) => {
-      const res = accountStorageService.equipCosmetic(category, equipped ? null : skinId);
-      if (!res.ok) {
-        setNotice(res.error);
-        return;
-      }
-      onProfileChange(res.profile);
-    },
-    [onProfileChange],
-  );
-
-  const handleIapPack = useCallback((packId: string) => {
-    const res = accountStorageService.purchaseSoulShardIapPlaceholder(packId);
-    if (!res.ok) {
-      setNotice(res.error);
-    }
-  }, []);
 
   return (
-    <div className="flex flex-col gap-4 pb-2">
-      <NoticeBanner message={notice} onDismiss={() => setNotice(null)} />
-
-      {/* Watch Ad (+40 SS, 5/day) Hook */}
-      <section className="p-3 rounded-xl bg-[#0c1324] border border-amber-500/35 flex items-center justify-between gap-2.5">
-        <div className="min-w-0">
-          <div className="text-xs font-extrabold text-white">Free Soul Shards</div>
-          <div className="mt-0.5 text-[10px] text-slate-400 tabular-nums">
-            Watch Ad for +{adStatus.reward} SS · {adStatus.used}/{adStatus.limit} used today
-          </div>
-        </div>
-        <button
-          type="button"
-          data-testid="watch-ad-shards-btn"
-          disabled={watchingAd || adStatus.remaining <= 0}
-          onClick={handleWatchAd}
-          className={`shrink-0 min-h-[42px] px-3 py-1.5 rounded-lg text-[11px] font-extrabold whitespace-nowrap inline-flex items-center gap-1.5 transition-transform active:scale-95 tabular-nums ${
-            watchingAd
-              ? 'bg-amber-600/60 text-white cursor-wait'
-              : adStatus.remaining > 0
-                ? 'bg-amber-500 hover:bg-amber-400 text-slate-950 cursor-pointer'
-                : 'bg-slate-800 text-slate-500 cursor-not-allowed'
-          }`}
-        >
-          <ShardGeomIcon className="w-3.5 h-3.5" />
-          <span>
-            {watchingAd
-              ? 'LOADING AD...'
-              : adStatus.remaining > 0
-                ? `+${adStatus.reward} SS (${adStatus.remaining}/5)`
-                : 'MAX 5/5'}
-          </span>
-        </button>
-      </section>
-
-      {/* Permanent Starting Room Item Upgrades */}
-      <section className="flex flex-col gap-2">
-        <div className="flex items-center justify-between gap-2">
-          <div>
-            <h2 className="text-xs font-extrabold tracking-wide text-white">
-              Starting Room Upgrades
-            </h2>
-            <p className="text-[10px] text-slate-400">
-              Capped by Player Level &amp; Max Lv.{ROOM_UPGRADE_MAX_LEVEL} in Menu
-            </p>
-          </div>
-          <span className="text-[11px] font-bold text-sky-300 tabular-nums whitespace-nowrap">
-            Player Lv.{profile.level}
-          </span>
-        </div>
-
-        <div className="flex flex-col gap-2">
-          {ROOM_UPGRADE_CATALOG.map((item) => {
-            const currentLv = profile.roomUpgrades[item.id] ?? 1;
-            const info = getNextRoomUpgradeInfo(currentLv, profile.level, profile.soulShards);
-
-            return (
-              <div
-                key={item.id}
-                className="flex flex-col gap-2.5 p-3 rounded-xl bg-[#0c1324] border border-white/10"
-              >
-                <div className="flex items-center justify-between gap-2.5">
-                  <div className="flex items-center gap-2.5 min-w-0">
-                    <RoomItemGeomIcon itemId={item.id} color={item.accentColor} />
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-2">
-                        <span className="text-xs font-extrabold text-white truncate">
-                          {item.name}
-                        </span>
-                        <span className="text-[11px] font-bold text-sky-300 tabular-nums whitespace-nowrap">
-                          Lv.{currentLv}/{ROOM_UPGRADE_MAX_LEVEL}
-                        </span>
-                      </div>
-                      <div className="text-[10px] text-slate-400 leading-snug">
-                        {item.description}
-                      </div>
-                    </div>
-                  </div>
-                </div>
-
-                {/* 5-step geometric level bar */}
-                <div className="grid grid-cols-5 gap-1" aria-label={`${item.name} level ${currentLv} of ${ROOM_UPGRADE_MAX_LEVEL}`}>
-                  {[1, 2, 3, 4, 5].map((step) => (
-                    <div
-                      key={step}
-                      style={{
-                        backgroundColor: step <= currentLv ? item.accentColor : 'rgba(51,65,85,0.65)',
-                      }}
-                      className="h-1.5 rounded-sm"
-                    />
-                  ))}
-                </div>
-
-                <div className="flex items-center justify-between gap-2 pt-1 border-t border-white/10">
-                  {info.cappedByMaxLevel ? (
-                    <span className="text-[11px] font-extrabold text-emerald-300">
-                      MAX LEVEL {ROOM_UPGRADE_MAX_LEVEL} REACHED
-                    </span>
-                  ) : info.cappedByAccountLevel ? (
-                    <span className="text-[11px] font-bold text-amber-300 tabular-nums">
-                      Requires Player Lv {info.requiredAccountLevel}
-                    </span>
-                  ) : (
-                    <span className="text-[10px] font-semibold text-slate-400 tabular-nums">
-                      Next: Start at Lv.{info.nextLevel} (Req Lv.{info.requiredAccountLevel})
-                    </span>
-                  )}
-
-                  {!info.cappedByMaxLevel && info.nextLevel !== null && info.shardCost !== null && (
-                    <button
-                      type="button"
-                      data-testid={`upgrade-room-${item.id}`}
-                      disabled={!info.canUpgrade}
-                      onClick={() => handleUpgradeRoom(item.id)}
-                      className={`shrink-0 min-h-[38px] px-3 py-1.5 rounded-lg text-[11px] font-extrabold whitespace-nowrap inline-flex items-center gap-1 transition-transform active:scale-95 tabular-nums ${
-                        info.canUpgrade
-                          ? 'bg-amber-500 hover:bg-amber-400 text-slate-950 cursor-pointer'
-                          : 'bg-slate-800 text-slate-500 cursor-not-allowed'
-                      }`}
-                    >
-                      {info.cappedByAccountLevel ? (
-                        <span>LOCKED · LV {info.requiredAccountLevel}</span>
-                      ) : (
-                        <>
-                          <ShardGeomIcon className="w-3 h-3" />
-                          <span>UPGRADE · {info.shardCost}</span>
-                        </>
-                      )}
-                    </button>
-                  )}
-                </div>
-              </div>
-            );
-          })}
-        </div>
-
-        {/* Tier Cap Legend */}
-        <div className="px-2.5 py-1.5 rounded-lg bg-[#090f1d] border border-white/10 text-[10px] text-slate-400 flex flex-wrap items-center justify-between gap-1 tabular-nums">
-          {ROOM_UPGRADE_TIERS.map((tier) => (
-            <span key={tier.targetLevel} className="whitespace-nowrap">
-              Lv.{tier.targetLevel}: {tier.shardCost} SS (Lv {tier.requiredAccountLevel})
-            </span>
-          ))}
-        </div>
-      </section>
-
-      {/* Soul Shard Skins Shop */}
-      <section className="flex flex-col gap-2">
-        <div className="flex items-center justify-between gap-2">
-          <div>
-            <h2 className="text-xs font-extrabold tracking-wide text-white">Cosmetic Skins</h2>
-            <p className="text-[10px] text-slate-400">
-              Doors, Blood Bait Trails &amp; Monster Auras
-            </p>
-          </div>
-          <span className="inline-flex items-center gap-1 text-[11px] font-bold text-amber-300 tabular-nums whitespace-nowrap">
-            <ShardGeomIcon className="w-3.5 h-3.5" />
-            {profile.soulShards} SS
-          </span>
-        </div>
-
-        <div className="flex flex-col gap-2">
-          {SOUL_SHARD_SKINS.map((skin) => {
-            const owned = profile.unlockedCosmeticIds.includes(skin.id);
-            const equipped = profile.equippedCosmetics[skin.category] === skin.id;
-            const canAfford = profile.soulShards >= skin.shardCost;
-
-            return (
-              <div
-                key={skin.id}
-                className="flex items-center justify-between gap-2.5 p-2.5 rounded-xl bg-[#0c1324] border border-white/10"
-              >
-                <div className="flex items-center gap-2.5 min-w-0 flex-1">
-                  <div
-                    style={{
-                      borderColor: skin.accentColor,
-                      backgroundColor: `${skin.accentColor}26`,
-                    }}
-                    className="w-8 h-8 rounded-lg border shrink-0 flex items-center justify-center"
-                    aria-hidden="true"
-                  >
-                    <div
-                      style={{ backgroundColor: skin.accentColor }}
-                      className="w-3 h-3 rotate-45"
-                    />
-                  </div>
-                  <div className="min-w-0">
-                    <div className="text-[10px] font-bold text-slate-400">
-                      {SKIN_CATEGORY_LABELS[skin.category]}
-                    </div>
-                    <div className="text-xs font-extrabold text-white truncate">{skin.name}</div>
-                    <div className="text-[10px] text-slate-400 truncate">{skin.description}</div>
-                  </div>
-                </div>
-
-                {owned ? (
-                  <button
-                    type="button"
-                    onClick={() => handleEquipSkin(skin.category, skin.id, equipped)}
-                    className={`shrink-0 min-h-[38px] px-3 py-1.5 rounded-lg text-[11px] font-extrabold whitespace-nowrap cursor-pointer transition-transform active:scale-95 ${
-                      equipped
-                        ? 'bg-emerald-600 text-white'
-                        : 'bg-sky-600 hover:bg-sky-500 text-white'
-                    }`}
-                  >
-                    {equipped ? 'EQUIPPED' : 'EQUIP'}
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    data-testid={`buy-skin-${skin.id}`}
-                    disabled={!canAfford}
-                    onClick={() => handleBuySkin(skin.id, skin.name)}
-                    className={`shrink-0 min-h-[38px] px-3 py-1.5 rounded-lg text-[11px] font-extrabold whitespace-nowrap inline-flex items-center gap-1 transition-transform active:scale-95 tabular-nums ${
-                      canAfford
-                        ? 'bg-amber-500 hover:bg-amber-400 text-slate-950 cursor-pointer'
-                        : 'bg-slate-800 text-slate-500 cursor-not-allowed'
-                    }`}
-                  >
-                    <ShardGeomIcon className="w-3 h-3" />
-                    <span>BUY · {skin.shardCost}</span>
-                  </button>
-                )}
-              </div>
-            );
-          })}
-        </div>
-      </section>
-
-      {/* Unlocked Level Milestone Skins (if any unlocked) */}
-      {NIGHTMARE_COSMETIC_MILESTONES.some((m) => profile.unlockedCosmeticIds.includes(m.id)) && (
-        <section className="flex flex-col gap-1.5">
-          <h3 className="text-[11px] font-bold text-slate-300">Earned Milestone Skins</h3>
-          <div className="flex flex-col gap-1.5">
-            {NIGHTMARE_COSMETIC_MILESTONES.filter((m) =>
-              profile.unlockedCosmeticIds.includes(m.id),
-            ).map((item) => {
-              const equipped = profile.equippedCosmetics[item.category] === item.id;
-              return (
-                <div
-                  key={item.id}
-                  className="flex items-center justify-between gap-2 p-2 rounded-lg bg-[#090f1d] border border-white/10"
-                >
-                  <div className="min-w-0">
-                    <div className="text-xs font-bold text-white truncate">{item.name}</div>
-                    <div className="text-[10px] text-slate-400">
-                      {SKIN_CATEGORY_LABELS[item.category]} · Unlocked
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => handleEquipSkin(item.category, item.id, equipped)}
-                    className={`shrink-0 min-h-[34px] px-2.5 py-1 rounded-lg text-[10px] font-extrabold whitespace-nowrap cursor-pointer ${
-                      equipped
-                        ? 'bg-emerald-600 text-white'
-                        : 'bg-sky-600 hover:bg-sky-500 text-white'
-                    }`}
-                  >
-                    {equipped ? 'EQUIPPED' : 'EQUIP'}
-                  </button>
-                </div>
-              );
-            })}
-          </div>
-        </section>
-      )}
-
-      {/* Soul Shard Store Packs (IAP Placeholder) */}
-      <section className="flex flex-col gap-2">
-        <div className="flex items-center justify-between">
-          <h2 className="text-xs font-extrabold tracking-wide text-white">Shard Bundles</h2>
-          <span className="text-[10px] text-slate-500">Store Preview</span>
-        </div>
-        <div className="grid grid-cols-3 gap-1.5">
-          {SOUL_SHARD_IAP_PACKS.map((pack) => (
-            <button
-              key={pack.id}
-              type="button"
-              onClick={() => handleIapPack(pack.id)}
-              className="flex flex-col items-center justify-between p-2 rounded-xl bg-[#0c1324] border border-white/10 hover:border-amber-400/50 text-center cursor-pointer active:scale-95 transition-transform"
-            >
-              <span className="text-[10px] font-bold text-slate-400 leading-tight">{pack.name}</span>
-              <span className="mt-1 inline-flex items-center gap-0.5 text-xs font-extrabold text-amber-300 tabular-nums">
-                <ShardGeomIcon className="w-3 h-3" />
-                {pack.shards}
-              </span>
-              <span className="mt-1 text-[10px] font-bold text-white tabular-nums">
-                {pack.priceUsd}
-              </span>
-            </button>
-          ))}
-        </div>
-      </section>
-    </div>
-  );
-}
-
-// ============================================================================
-// 3. MENU BLACK MARKET TAB (Emerald Exchange + Permanent 2-Slot Gear Shop)
-// ============================================================================
-
-interface MenuBlackMarketTabProps {
-  profile: PlayerProfile;
-  onProfileChange: (next: PlayerProfile) => void;
-}
-
-export function MenuBlackMarketTab({ profile, onProfileChange }: MenuBlackMarketTabProps) {
-  const [notice, setNotice] = useState<string | null>(null);
-
-  const equippedWeapon = profile.equippedGear.weapon
-    ? getBlackMarketGearById(profile.equippedGear.weapon)
-    : null;
-  const equippedWearable = profile.equippedGear.wearable
-    ? getBlackMarketGearById(profile.equippedGear.wearable)
-    : null;
-
-  const handleExchange = useCallback(
-    (conversionId: EmeraldConversionId) => {
-      const res = accountStorageService.convertEmeralds(conversionId, 1);
-      if (!res.ok) {
-        setNotice(res.error);
-        return;
-      }
-      onProfileChange(res.profile);
-      const rewardLabel =
-        res.rewardType === 'soulShards'
-          ? `${res.rewardAmount} Soul Shards`
-          : res.rewardType === 'xp'
-            ? `${res.rewardAmount} Account XP`
-            : `${res.rewardAmount} Blood Key`;
-      setNotice(`Exchanged ${res.emeraldsSpent}E for +${rewardLabel}.`);
-    },
-    [onProfileChange],
-  );
-
-  const handleBuyGear = useCallback(
-    (gear: BlackMarketGearDef) => {
-      const buyRes = accountStorageService.buyBlackMarketGear(gear.id);
-      if (!buyRes.ok) {
-        setNotice(buyRes.error);
-        return;
-      }
-      // Auto-equip into its slot if currently empty for snappy UX
-      if (buyRes.profile.equippedGear[gear.slot] === null) {
-        const eqRes = accountStorageService.equipBlackMarketGear(gear.id);
-        onProfileChange(eqRes.ok ? eqRes.profile : buyRes.profile);
-        setNotice(`Purchased and equipped ${gear.name}.`);
-      } else {
-        onProfileChange(buyRes.profile);
-        setNotice(`Purchased ${gear.name} for ${gear.emeraldCost} Emeralds.`);
-      }
-    },
-    [onProfileChange],
-  );
-
-  const handleToggleEquipGear = useCallback(
-    (gear: BlackMarketGearDef, isEquipped: boolean) => {
-      if (isEquipped) {
-        const res = accountStorageService.unequipBlackMarketGearSlot(gear.slot);
-        onProfileChange(res.profile);
-        setNotice(`Unequipped ${gear.name}.`);
-        return;
-      }
-      const res = accountStorageService.equipBlackMarketGear(gear.id);
-      if (!res.ok) {
-        setNotice(res.error);
-        return;
-      }
-      onProfileChange(res.profile);
-      setNotice(`Equipped ${gear.name} in ${gear.slot === 'weapon' ? 'Weapon' : 'Wearable'} slot.`);
-    },
-    [onProfileChange],
-  );
-
-  const handleUnequipSlot = useCallback(
-    (slot: BlackMarketGearSlot) => {
-      const res = accountStorageService.unequipBlackMarketGearSlot(slot);
-      onProfileChange(res.profile);
-    },
-    [onProfileChange],
-  );
-
-  const weapons = BLACK_MARKET_GEAR_CATALOG.filter((g) => g.slot === 'weapon');
-  const wearables = BLACK_MARKET_GEAR_CATALOG.filter((g) => g.slot === 'wearable');
-
-  const renderGearCard = (gear: BlackMarketGearDef) => {
-    const owned = profile.unlockedGearIds.includes(gear.id);
-    const equipped = profile.equippedGear[gear.slot] === gear.id;
-    const canAfford = profile.emeralds >= gear.emeraldCost;
-
-    return (
+    <div className="flex flex-col gap-3">
+      {/* 4 Clean Mobile Sub-Tabs */}
       <div
-        key={gear.id}
-        style={{
-          borderColor: equipped
-            ? 'rgba(16, 185, 129, 0.7)'
-            : owned
-              ? 'rgba(56, 189, 248, 0.35)'
-              : 'rgba(255,255,255,0.1)',
-        }}
-        className="flex items-center justify-between gap-2.5 p-2.5 rounded-xl bg-[#0c1324] border"
+        role="tablist"
+        aria-label="Black Market Categories"
+        className="grid grid-cols-4 gap-1 p-1 rounded-xl bg-[#090f1d] border border-white/10"
       >
-        <div className="flex items-center gap-2.5 min-w-0 flex-1">
-          <div
-            style={{ borderColor: `${gear.accentColor}66`, backgroundColor: `${gear.accentColor}1a` }}
-            className="w-10 h-10 rounded-lg border shrink-0 flex items-center justify-center"
-          >
-            <GearGeomIcon gearId={gear.id} color={gear.accentColor} />
-          </div>
-          <div className="min-w-0">
-            <div className="flex items-center gap-1.5">
-              <span className="text-xs font-extrabold text-white truncate">{gear.name}</span>
-              <span className="text-[9px] font-bold text-slate-400 whitespace-nowrap">
-                · {gear.slot === 'weapon' ? 'Weapon' : 'Wearable'}
-              </span>
-            </div>
-            <div className="text-[10px] text-slate-300 leading-snug">{gear.summary}</div>
-          </div>
-        </div>
-
-        {owned ? (
-          <button
-            type="button"
-            data-testid={`equip-gear-${gear.id}`}
-            onClick={() => handleToggleEquipGear(gear, equipped)}
-            className={`shrink-0 min-h-[38px] px-3 py-1.5 rounded-lg text-[11px] font-extrabold whitespace-nowrap cursor-pointer transition-transform active:scale-95 ${
-              equipped
-                ? 'bg-emerald-600 hover:bg-emerald-500 text-white'
-                : 'bg-sky-600 hover:bg-sky-500 text-white'
-            }`}
-          >
-            {equipped ? 'EQUIPPED' : 'EQUIP'}
-          </button>
-        ) : (
-          <button
-            type="button"
-            data-testid={`buy-gear-${gear.id}`}
-            disabled={!canAfford}
-            onClick={() => handleBuyGear(gear)}
-            className={`shrink-0 min-h-[38px] px-3 py-1.5 rounded-lg text-[11px] font-extrabold whitespace-nowrap inline-flex items-center gap-1 transition-transform active:scale-95 tabular-nums ${
-              canAfford
-                ? 'bg-emerald-500 hover:bg-emerald-400 text-slate-950 cursor-pointer'
-                : 'bg-slate-800 text-slate-500 cursor-not-allowed'
-            }`}
-          >
-            <EmeraldGeomIcon className="w-3 h-3" />
-            <span>BUY · {gear.emeraldCost}E</span>
-          </button>
-        )}
-      </div>
-    );
-  };
-
-  return (
-    <div className="flex flex-col gap-4 pb-2">
-      <NoticeBanner message={notice} onDismiss={() => setNotice(null)} />
-
-      {/* Emeralds Balance & Extraction Rule Banner */}
-      <section className="p-3 rounded-xl bg-[#0c1324] border border-emerald-500/35 flex items-center justify-between gap-2">
-        <div>
-          <div className="text-xs font-extrabold text-white">Banked Emeralds</div>
-          <div className="text-[10px] text-slate-400">
-            Extracted on Victory only · Exclusive gear currency
-          </div>
-        </div>
-        <span className="inline-flex items-center gap-1 text-base font-extrabold text-emerald-300 tabular-nums whitespace-nowrap">
-          <EmeraldGeomIcon className="w-4 h-4" />
-          {profile.emeralds}E
-        </span>
-      </section>
-
-      {/* Emerald Exchange Buttons */}
-      <section className="flex flex-col gap-2">
-        <div className="flex items-center justify-between">
-          <h2 className="text-xs font-extrabold tracking-wide text-white">Emerald Exchange</h2>
-          <span className="text-[10px] text-slate-400">Instant Conversion</span>
-        </div>
-
-        <div className="grid grid-cols-3 gap-2">
-          {MENU_BLACK_MARKET_CONVERSION_LIST.map((conv) => {
-            const canAfford = profile.emeralds >= conv.emeraldCost;
-            const rewardText =
-              conv.rewardType === 'soulShards'
-                ? `+${conv.rewardAmount} SS`
-                : conv.rewardType === 'xp'
-                  ? `+${conv.rewardAmount} XP`
-                  : `+${conv.rewardAmount} Key`;
-            const accentClass =
-              conv.rewardType === 'soulShards'
-                ? 'text-amber-300'
-                : conv.rewardType === 'xp'
-                  ? 'text-sky-300'
-                  : 'text-rose-300';
-
-            return (
-              <button
-                key={conv.id}
-                type="button"
-                data-testid={`exchange-${conv.id}`}
-                disabled={!canAfford}
-                onClick={() => handleExchange(conv.id)}
-                className={`flex flex-col items-center justify-between gap-1.5 p-2.5 rounded-xl border text-center transition-transform active:scale-95 tabular-nums ${
-                  canAfford
-                    ? 'bg-[#0c1324] border-emerald-500/45 hover:border-emerald-400 cursor-pointer'
-                    : 'bg-[#090e1a] border-white/10 opacity-55 cursor-not-allowed'
-                }`}
-              >
-                <span className={`text-xs font-extrabold whitespace-nowrap ${accentClass}`}>
-                  {rewardText}
-                </span>
-                <span className="inline-flex items-center gap-0.5 text-[10px] font-bold text-emerald-300 whitespace-nowrap">
-                  <EmeraldGeomIcon className="w-3 h-3" />
-                  {conv.emeraldCost}E
-                </span>
-              </button>
-            );
-          })}
-        </div>
-      </section>
-
-      {/* 2-Slot Equipped Loadout Visualizer */}
-      <section className="flex flex-col gap-2">
-        <div className="flex items-center justify-between">
-          <h2 className="text-xs font-extrabold tracking-wide text-white">
-            Equipped Gear (2 Slots)
-          </h2>
-          <span className="text-[10px] text-slate-400">1 Weapon · 1 Wearable</span>
-        </div>
-
-        <div className="grid grid-cols-2 gap-2">
-          {(
-            [
-              { slot: 'weapon', label: 'Weapon Slot', item: equippedWeapon },
-              { slot: 'wearable', label: 'Wearable Slot', item: equippedWearable },
-            ] as const
-          ).map(({ slot, label, item }) => (
-            <div
-              key={slot}
-              className={`p-2.5 rounded-xl border flex flex-col justify-between gap-2 min-h-[82px] ${
-                item
-                  ? 'bg-[#0e1a2b] border-emerald-500/50'
-                  : 'bg-[#090f1d] border-dashed border-white/15'
+        {MARKET_SUB_TABS.map((t) => {
+          const active = currentTab === t.id;
+          return (
+            <button
+              key={t.id}
+              type="button"
+              role="tab"
+              aria-selected={active}
+              data-testid={`black-market-tab-${t.id}`}
+              onClick={() => setTab(t.id)}
+              className={`min-h-[34px] px-1 rounded-lg text-[10.5px] font-extrabold tracking-wide whitespace-nowrap transition-colors cursor-pointer ${
+                active
+                  ? 'bg-[#172542] text-white border border-sky-400/50'
+                  : 'text-slate-400 hover:text-slate-200 border border-transparent'
               }`}
             >
-              <div className="flex items-center justify-between gap-1">
-                <span className="text-[10px] font-bold text-slate-400">{label}</span>
-                {item && (
-                  <button
-                    type="button"
-                    onClick={() => handleUnequipSlot(slot)}
-                    className="text-[10px] font-bold text-slate-400 hover:text-rose-300 cursor-pointer whitespace-nowrap"
-                  >
-                    Remove
-                  </button>
-                )}
-              </div>
+              {t.label}
+            </button>
+          );
+        })}
+      </div>
 
-              {item ? (
-                <div className="flex items-center gap-2 min-w-0">
-                  <GearGeomIcon gearId={item.id} color={item.accentColor} />
-                  <div className="min-w-0">
-                    <div className="text-xs font-extrabold text-white truncate">{item.name}</div>
-                    <div className="text-[10px] text-emerald-300 truncate">{item.summary}</div>
-                  </div>
-                </div>
-              ) : (
-                <div className="text-[11px] font-semibold text-slate-500">Empty Slot</div>
-              )}
-            </div>
-          ))}
-        </div>
-      </section>
-
-      {/* Permanent Character Gear Shop (Emeralds Only) */}
-      <section className="flex flex-col gap-2">
-        <div className="flex items-center justify-between">
-          <h2 className="text-xs font-extrabold tracking-wide text-white">Permanent Weapons</h2>
-          <span className="text-[10px] text-emerald-300 font-semibold">Emeralds Only</span>
-        </div>
-        <div className="flex flex-col gap-2">{weapons.map(renderGearCard)}</div>
-      </section>
-
-      <section className="flex flex-col gap-2">
-        <div className="flex items-center justify-between">
-          <h2 className="text-xs font-extrabold tracking-wide text-white">Permanent Wearables</h2>
-          <span className="text-[10px] text-emerald-300 font-semibold">Emeralds Only</span>
-        </div>
-        <div className="flex flex-col gap-2">{wearables.map(renderGearCard)}</div>
-      </section>
+      {currentTab === 'arsenal' && (
+        <ArsenalLoadoutTab profile={profile} onProfileChange={onProfileChange} />
+      )}
+      {currentTab === 'talents' && (
+        <SurvivalTalentsTab profile={profile} onProfileChange={onProfileChange} />
+      )}
+      {currentTab === 'contraband' && (
+        <ContrabandExchangeTab profile={profile} onProfileChange={onProfileChange} />
+      )}
+      {currentTab === 'vault' && (
+        <BloodKeyVaultTab profile={profile} onProfileChange={onProfileChange} />
+      )}
     </div>
   );
+}
+
+// ============================================================================
+// Backward-Compatible Named Exports
+// ============================================================================
+
+export function BloodKeyCratesTab({ profile, onProfileChange }: ShopTabProps) {
+  return <BloodKeyVaultTab profile={profile} onProfileChange={onProfileChange} />;
+}
+
+export function SoulShardUpgradesTab({ profile, onProfileChange }: ShopTabProps) {
+  return <ArsenalLoadoutTab profile={profile} onProfileChange={onProfileChange} />;
+}
+
+export function MenuBlackMarketTab({ profile, onProfileChange }: ShopTabProps) {
+  return <ContrabandExchangeTab profile={profile} onProfileChange={onProfileChange} />;
 }

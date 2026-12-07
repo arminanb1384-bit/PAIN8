@@ -86,6 +86,16 @@ export interface ZombieChasePathEntry {
   cd: number;
 }
 
+export type EmeraldStalkerZombie = WoodlandZombie & {
+  isEmeraldStalker?: boolean;
+  glowingGreenVeins?: boolean;
+  doorDmg?: number;
+};
+
+export function isEmeraldStalkerZombie(z: WoodlandZombie): boolean {
+  return Boolean((z as EmeraldStalkerZombie).isEmeraldStalker);
+}
+
 interface StalkerPursuitMemory {
   lastSeenX: number;
   lastSeenY: number;
@@ -100,14 +110,47 @@ interface BruteInvestigateState {
   arrived: boolean;
   stuckT: number;
   scanPhase: number;
+  lastChasedSurvivorId?: string;
+}
+
+interface AmbientDoorBashState {
+  roomId: number;
+  targetSurvivorId: string;
+  bashRemainingT: number;
+  approachRemainingT: number;
+  arrivedAtDoor: boolean;
+}
+
+interface WoodsRespawnState {
+  emeraldStalkerRespawnT: number;
+  silverCrateRespawnTimers: Map<number, number>;
 }
 
 const STALKER_PURSUIT_MEMORY_SEC = 2.8;
 const STALKER_SEARCH_PAUSE_SEC = 0.75;
 const BRUTE_INVESTIGATE_PAUSE_SEC = 0.85;
+export const AMBIENT_DOOR_BASH_MIN_SEC = 5.0;
+export const AMBIENT_DOOR_BASH_MAX_SEC = 7.0;
+export const EMERALD_STALKER_SPAWN_X = -210;
+export const EMERALD_STALKER_SPAWN_Y = 495;
+export const SILVER_CRATE_RESPAWN_SEC = 50;
 
 const stalkerPursuitMemories = new WeakMap<WoodlandZombie, StalkerPursuitMemory>();
 const bruteInvestigateStates = new WeakMap<WoodlandZombie, BruteInvestigateState>();
+const ambientDoorBashStates = new WeakMap<WoodlandZombie, AmbientDoorBashState>();
+const woodsRespawnStates = new WeakMap<WoodsSystemContext, WoodsRespawnState>();
+
+function getWoodsRespawnState(ctx: WoodsSystemContext): WoodsRespawnState {
+  let st = woodsRespawnStates.get(ctx);
+  if (!st) {
+    st = {
+      emeraldStalkerRespawnT: 0,
+      silverCrateRespawnTimers: new Map<number, number>(),
+    };
+    woodsRespawnStates.set(ctx, st);
+  }
+  return st;
+}
 
 function wrapZombieAngle(a: number): number {
   let out = a;
@@ -137,10 +180,10 @@ export const FOREST_PICKUPS_MAX_ACTIVE = 48;
 export const FOREST_ZONE_1_MAX_DEPTH = 170;
 export const FOREST_ZONE_2_MAX_DEPTH = 345;
 export const WOODEN_CRATE_MAX_HP = 20;      // 2 standard hits (10 dmg) OR 1 shotgun blast (20 dmg)
-export const SILVER_CRATE_MAX_HP = 100;     // 5 shotgun blasts (20 dmg each)
+export const SILVER_CRATE_MAX_HP = 60;      // 2-3s loud break (~3 shotgun blasts / ~6 rifle or standard hits)
 export const STANDARD_CRATE_HIT_DMG = 10;
 export const SHOTGUN_CRATE_BLAST_DMG = 20;
-export const SILVER_CRATE_COUNT = 9;        // Distributed across North, West, and East wings
+export const SILVER_CRATE_COUNT = 10;       // Distributed across North, West, and East wings (Lv.10+)
 export const SHRINE_LIT_DURATION_SEC = 22;
 export const SHRINE_COOLDOWN_SEC = 20;
 export const SHRINE_CHANNEL_SEC = 1.2;
@@ -230,7 +273,7 @@ export function rollForestCrateLoot(
       return {
         cash: Math.round(rollIntInclusive(90, 120, rng) * cashMult),
         soulShards: rollIntInclusive(15, 20, rng),
-        emeralds: 2,
+        emeralds: rollIntInclusive(1, 2, rng),
       };
     }
     if (zone === 2) {
@@ -492,6 +535,75 @@ export function spawnWoodsWave(ctx: WoodsSystemContext): void {
     );
     ambientWoodsCount++;
   }
+
+  // Spawn the exclusive West Forest Emerald Stalker (Lv.7+): sight-only, glowing green veins, 165 HP, 40s respawn
+  const respawnState = getWoodsRespawnState(ctx);
+  respawnState.emeraldStalkerRespawnT = 0;
+  if (
+    ctx.matchAccountLevel >= Config.EMERALD_STALKER.unlockAccountLv &&
+    ctx.isWestWingUnlocked()
+  ) {
+    const hasEmeraldStalker = ctx.zombies.some((z) => z.alive && isEmeraldStalkerZombie(z));
+    if (!hasEmeraldStalker) {
+      ctx.zombies.push(createEmeraldStalker(ctx));
+    }
+  }
+}
+
+/**
+ * Instantiates the West Forest exclusive Emerald Stalker (Lv.7+):
+ * Sight-only, glowing green veins flag for renderer, 165 HP, 22 player dmg / 18 door dmg,
+ * guaranteed 1 Emerald + $25 on kill, 40s respawn.
+ */
+export function createEmeraldStalker(
+  ctx: WoodsSystemContext,
+  x = EMERALD_STALKER_SPAWN_X,
+  y = EMERALD_STALKER_SPAWN_Y,
+): EmeraldStalkerZombie {
+  const zScale = computeAccountLevelZombieScaling(ctx.matchAccountLevel);
+  ctx.zombieScaling = zScale;
+  const stalkerCfg = Config.ZOMBIE_ARCHETYPES.stalker;
+  const esCfg = Config.EMERALD_STALKER;
+  const id = ctx.nextWoodsEntityId();
+  const spd = Math.round(stalkerCfg.patrolSpd * Math.max(1, zScale.spdMult));
+  return {
+    id,
+    x,
+    y,
+    radius: stalkerCfg.radius + 1,
+    hp: esCfg.baseHp,
+    maxHp: esCfg.baseHp,
+    speed: spd,
+    dmg: esCfg.playerDmg,
+    doorDmg: esCfg.doorDmg,
+    atkCd: 0,
+    hitT: 0,
+    facing: 1,
+    walkPhase: 0.7,
+    homeX: x,
+    homeY: y,
+    alive: true,
+    archetype: 'stalker',
+    armorDr: stalkerCfg.armorDr,
+    stunT: 0,
+    slowT: 0,
+    slowPct: 0,
+    ambushActive: false,
+    aggroNoiseT: 0,
+    sightRange: stalkerCfg.sightRange,
+    visionHalfAngle: stalkerCfg.visionHalfAngle,
+    patrolSweepPhase: 0.9,
+    aimAngle: 0,
+    weaponVariant: 1,
+    atkPhase: 'idle',
+    atkPhaseT: 0,
+    atkWindupDur: stalkerCfg.windupDur,
+    atkHeading: 0,
+    lungeX: 0,
+    lungeY: 0,
+    isEmeraldStalker: true,
+    glowingGreenVeins: true,
+  };
 }
 
 /**
@@ -896,9 +1008,10 @@ function pickValidWingPoint(
 export function spawnForestCrates(ctx: WoodsSystemContext): void {
   const crates: ForestCrate[] = [];
   const silverUnlocked = ctx.matchAccountLevel >= 10;
+  getWoodsRespawnState(ctx).silverCrateRespawnTimers.clear();
 
   // Unlocked Forest Wings: [minX, maxX, minY, maxY, silverCount, woodenCount]
-  // West Wing (Bramble Hollow) unlocks at Lv.6; East Wing (Sunken Glade) & Silver Crates unlock at Lv.10.
+  // West Wing (Bramble Hollow) unlocks early; East Wing (Sunken Glade) & Silver Crates unlock at Lv.10.
   const northMinX = ctx.isWestWingUnlocked() ? Config.WOODS_MIN_X + 60 : 36;
   const northMaxX = ctx.isEastWingUnlocked() ? Config.WOODS_MAX_X - 60 : Config.WORLD_W - 36;
   const wingSpecs: Array<[number, number, number, number, number, number]> = [
@@ -928,7 +1041,7 @@ export function spawnForestCrates(ctx: WoodsSystemContext): void {
       Config.WOODS_MAX_X - 44,
       36,
       Config.WOODS_FLANK_MAX_Y - 44,
-      silverUnlocked ? 2 : 0,
+      silverUnlocked ? 3 : 0,
       5,
     ]);
   }
@@ -985,21 +1098,28 @@ export function applyDamageToForestCrate(
   const sparkCol = crate.tier === 'silver' ? '#e2e8f0' : '#f59e0b';
   ctx.spawnParticles(crate.x, crate.y, sparkCol, crate.tier === 'silver' ? 5 : 4, 82);
   if (isPlayerShot) {
-    ctx.audio.play('bang', crate.tier === 'silver' ? 0.42 : 0.3);
+    ctx.audio.play('bang', crate.tier === 'silver' ? 0.5 : 0.3);
+  }
+  // Silver Crates produce a loud metallic clang on every hit during the 2-3s break!
+  if (crate.tier === 'silver' && crate.hp > 0.05) {
+    ctx.emitNoiseRipple(crate.x, crate.y, 260, '#38bdf8', shooterId);
   }
 
   if (crate.hp <= 0.05) {
     crate.hp = 0;
     crate.broken = true;
+    if (crate.tier === 'silver') {
+      getWoodsRespawnState(ctx).silverCrateRespawnTimers.set(crate.id, SILVER_CRATE_RESPAWN_SEC);
+    }
     if (isPlayerShot) {
       ctx.stats.cratesLooted += 1;
-      ctx.audio.play('breach', 0.5);
+      ctx.audio.play('breach', 0.55);
     }
     ctx.shockwaves.push({
       x: crate.x,
       y: crate.y,
       r: 6,
-      maxR: crate.tier === 'silver' ? 48 : 32,
+      maxR: crate.tier === 'silver' ? 54 : 32,
       col: crate.tier === 'silver' ? '#38bdf8' : '#f59e0b',
       a: 0.85,
     });
@@ -1014,12 +1134,12 @@ export function applyDamageToForestCrate(
     ctx.emitNoiseRipple(
       crate.x,
       crate.y,
-      crate.tier === 'silver' ? 280 : 195,
+      crate.tier === 'silver' ? 340 : 195,
       crate.tier === 'silver' ? '#38bdf8' : '#fbbf24',
       shooterId,
     );
     if (isPlayerShot) {
-      ctx.audio.play('noiseRipple', 0.45);
+      ctx.audio.play('noiseRipple', 0.55);
     }
     return true;
   }
@@ -1093,24 +1213,92 @@ export function applyDamageToZombie(
   }
 
   const isRaid = ctx.raidZombies.has(z.id);
+  const isEmeraldStalker = isEmeraldStalkerZombie(z);
   if (kbX !== 0 || kbY !== 0) {
     const kbFactor = isBrute ? (damageSource === 'gun' ? 0.55 : 0.25) : 0.65;
-    ctx.nav.moveWithCollision(z, kbX * kbFactor, kbY * kbFactor, ctx.rooms, isRaid);
-    if (!isRaid && z.y > -14) z.y = -14;
+    ctx.nav.moveWithCollision(z, kbX * kbFactor, kbY * kbFactor, ctx.rooms, true);
   }
-  const sparkCol = isBrute
-    ? damageSource === 'gun'
-      ? '#fde047'
-      : '#94a3b8'
-    : isRaid
-      ? '#f97316'
-      : '#84cc16';
+  const sparkCol = isEmeraldStalker
+    ? '#34d399'
+    : isBrute
+      ? damageSource === 'gun'
+        ? '#fde047'
+        : '#94a3b8'
+      : isRaid
+        ? '#f97316'
+        : '#84cc16';
   ctx.spawnParticles(z.x, z.y - 8, sparkCol, isBrute && damageSource === 'gun' ? 5 : 3, 76);
 
   if (z.hp <= 0) {
     z.alive = false;
     ctx.raidZombies.delete(z.id);
+    ambientDoorBashStates.delete(z);
+    stalkerPursuitMemories.delete(z);
+    bruteInvestigateStates.delete(z);
     const shooter = shooterId ? ctx.survivors.find((s) => s.id === shooterId && s.alive) : null;
+
+    if (isEmeraldStalker) {
+      // Emerald Stalker guaranteed reward: 1 Emerald + $25 + 40s respawn timer
+      const esCfg = Config.EMERALD_STALKER;
+      getWoodsRespawnState(ctx).emeraldStalkerRespawnT = esCfg.respawnSec;
+
+      if (shooter) {
+        shooter.cash += esCfg.guaranteedCash;
+        shooter.carriedLoot += esCfg.guaranteedCash;
+        if (shooter.isPlayer) {
+          ctx.stats.cash += esCfg.guaranteedCash;
+          ctx.audio.play('cash');
+        }
+      } else {
+        ctx.forestPickups.push({
+          id: ctx.nextWoodsEntityId(),
+          x: z.x,
+          y: z.y,
+          vx: 48,
+          vy: -36,
+          kind: 'cash',
+          amount: esCfg.guaranteedCash,
+          zone: 1,
+          collectDelay: 0.16,
+          collected: false,
+        });
+      }
+
+      // Guarantee the 1 Emerald pickup always spawns (evict oldest cash pickup if cap hit)
+      if (ctx.forestPickups.length >= FOREST_PICKUPS_MAX_ACTIVE) {
+        const cashIdx = ctx.forestPickups.findIndex((p) => p.kind === 'cash');
+        if (cashIdx >= 0) ctx.forestPickups.splice(cashIdx, 1);
+      }
+      const emAng = Math.random() * 6.283;
+      ctx.forestPickups.push({
+        id: ctx.nextWoodsEntityId(),
+        x: z.x,
+        y: z.y,
+        vx: Math.cos(emAng) * 76,
+        vy: Math.sin(emAng) * 76,
+        kind: 'emerald',
+        amount: esCfg.guaranteedEmeralds,
+        zone: 1,
+        collectDelay: 0.18,
+        collected: false,
+      });
+
+      ctx.spawnParticles(z.x, z.y - 6, '#10b981', 16, 115);
+      ctx.spawnFloat(
+        z.x,
+        z.y - 26,
+        `+${esCfg.guaranteedEmeralds} EMERALD · +$${esCfg.guaranteedCash}`,
+        '#34d399',
+      );
+      if (shooter?.isPlayer) {
+        ctx.onEventFeed?.(
+          `Emerald Stalker slain! +$${esCfg.guaranteedCash} & +${esCfg.guaranteedEmeralds} Emerald dropped!`,
+          'info',
+        );
+      }
+      return dealt;
+    }
+
     if (shooter) {
       shooter.cash += Config.WOODS_ZOMBIE_KILL_CASH;
       shooter.carriedLoot += Config.WOODS_ZOMBIE_KILL_CASH;
@@ -1249,10 +1437,42 @@ export function updateWoods(ctx: WoodsSystemContext, dt: number): void {
     onEventFeed: ctx.onEventFeed,
   });
 
-  // 1c. Breakable Wooden & Silver Forest Crates + Unclaimed Room Props decay & sparks
+  // 1c. Breakable Wooden & Silver Forest Crates + 50s Silver Crate Respawn + Unclaimed Room Props decay & sparks
+  const respawnState = getWoodsRespawnState(ctx);
   for (let i = 0; i < ctx.forestCrates.length; i++) {
     const fc = ctx.forestCrates[i];
     if (fc.hitT > 0) fc.hitT = Math.max(0, fc.hitT - dt);
+    if (fc.broken && fc.tier === 'silver') {
+      const rem = respawnState.silverCrateRespawnTimers.get(fc.id);
+      if (rem !== undefined) {
+        const nextRem = rem - dt;
+        if (nextRem <= 0) {
+          respawnState.silverCrateRespawnTimers.delete(fc.id);
+          fc.broken = false;
+          fc.hp = fc.maxHp;
+          fc.hitT = 0;
+          ctx.spawnParticles(fc.x, fc.y, '#bae6fd', 8, 70);
+        } else {
+          respawnState.silverCrateRespawnTimers.set(fc.id, nextRem);
+        }
+      }
+    }
+  }
+  // 1c-es. West Forest Emerald Stalker 40s respawn ticker (Lv.7+)
+  if (respawnState.emeraldStalkerRespawnT > 0) {
+    respawnState.emeraldStalkerRespawnT = Math.max(0, respawnState.emeraldStalkerRespawnT - dt);
+    if (
+      respawnState.emeraldStalkerRespawnT <= 0 &&
+      ctx.matchAccountLevel >= Config.EMERALD_STALKER.unlockAccountLv &&
+      ctx.isWestWingUnlocked()
+    ) {
+      const hasLiveEs = ctx.zombies.some((z) => z.alive && isEmeraldStalkerZombie(z));
+      if (!hasLiveEs) {
+        const respawned = createEmeraldStalker(ctx);
+        ctx.zombies.push(respawned);
+        ctx.spawnParticles(respawned.x, respawned.y - 6, '#10b981', 12, 85);
+      }
+    }
   }
   for (let i = 0; i < ctx.unclaimedProps.length; i++) {
     const pr = ctx.unclaimedProps[i];
@@ -1493,6 +1713,7 @@ export function updateWoods(ctx: WoodsSystemContext, dt: number): void {
       ctx.zombieChasePaths.delete(z.id);
       stalkerPursuitMemories.delete(z);
       bruteInvestigateStates.delete(z);
+      ambientDoorBashStates.delete(z);
       continue;
     }
     if (z.hitT > 0) z.hitT = Math.max(0, z.hitT - dt);
@@ -1517,6 +1738,7 @@ export function updateWoods(ctx: WoodsSystemContext, dt: number): void {
       z.ambushActive = false;
       stalkerPursuitMemories.delete(z);
       bruteInvestigateStates.delete(z);
+      ambientDoorBashStates.delete(z);
       continue;
     }
 
@@ -1531,14 +1753,16 @@ export function updateWoods(ctx: WoodsSystemContext, dt: number): void {
       ? Config.ZOMBIE_ARCHETYPES.brute.windupDur
       : Config.ZOMBIE_ARCHETYPES.stalker.windupDur;
 
-    // Step 3-phase attack FSM for ambient zombies
+    // Step 3-phase attack FSM for ambient zombies (supports bashing room doors after chasing player inside!)
     if (z.atkPhase && z.atkPhase !== 'idle') {
       z.atkPhaseT = Math.max(0, (z.atkPhaseT ?? 0) - dt);
+      const bashMeta = ambientDoorBashStates.get(z);
+      const bashRm = bashMeta ? (ctx.rooms[bashMeta.roomId] ?? null) : null;
       if (z.atkPhaseT <= 0) {
         if (z.atkPhase === 'windup') {
           z.atkPhase = 'strike';
           z.atkPhaseT = ZOMBIE_STRIKE_DUR;
-          resolveZombieClubStrike(ctx, z, null);
+          resolveZombieClubStrike(ctx, z, bashRm);
         } else if (z.atkPhase === 'strike') {
           z.atkPhase = 'recover';
           z.atkPhaseT = ZOMBIE_RECOVER_DUR;
@@ -1550,22 +1774,110 @@ export function updateWoods(ctx: WoodsSystemContext, dt: number): void {
       continue;
     }
 
-    const wasEngaged = Boolean(z.ambushActive || (z.aggroNoiseT ?? 0) > 0);
-    const keepOutsideMansion = () => {
-      if (!isPointInMansion(z.x, z.y)) return;
-      const distTop = Math.abs(z.y);
-      const distLeft = Math.abs(z.x);
-      const distRight = Math.abs(Config.WORLD_W - z.x);
-      if (distTop <= distLeft && distTop <= distRight) {
-        z.y = -14;
-      } else if (distLeft <= distRight) {
-        z.x = -14;
-      } else {
-        z.x = Config.WORLD_W + 14;
-      }
-    };
-
+    const wasEngaged = Boolean(z.ambushActive || (z.aggroNoiseT ?? 0) > 0 || ambientDoorBashStates.has(z));
     const slowMult = (z.slowT ?? 0) > 0 ? Math.max(0.5, 1 - (z.slowPct ?? 0)) : 1;
+
+    // Active Mansion Door-Bash state (5-7s) when a Zone 1 zombie chases a survivor through the forest gate into their room
+    const activeBash = ambientDoorBashStates.get(z);
+    if (activeBash) {
+      const rm = ctx.rooms[activeBash.roomId] ?? null;
+      const chasedOwner = ctx.survivors.find(
+        (sv) => sv.id === activeBash.targetSurvivorId && sv.alive,
+      );
+      if (!rm || !chasedOwner || rm.ownerId !== chasedOwner.id || rm.doorBroken) {
+        ambientDoorBashStates.delete(z);
+        z.ambushActive = false;
+        z.aggroNoiseT = 0;
+        ctx.zombieChasePaths.delete(z.id);
+      } else {
+        // Opportunistic swing if an exposed survivor steps right beside the bashing zombie
+        let exposedNearby: Survivor | null = null;
+        const hitReach = isBrute ? 44 : 38;
+        for (let si = 0; si < survCount; si++) {
+          const sv = ctx.survivors[si];
+          if (!sv.alive || ctx.isSurvivorProtectedFromPoint(sv, z.x, z.y)) continue;
+          if (Math.hypot(sv.x - z.x, sv.y - z.y) <= hitReach) {
+            exposedNearby = sv;
+            break;
+          }
+        }
+        if (exposedNearby) {
+          const sdx = exposedNearby.x - z.x;
+          const sdy = exposedNearby.y - z.y;
+          z.aimAngle = Math.atan2(sdy, sdx);
+          z.facing = sdx >= 0 ? 1 : -1;
+          if (z.atkCd <= 0) {
+            z.atkPhase = 'windup';
+            z.atkWindupDur = windupDur;
+            z.atkPhaseT = windupDur;
+            z.atkHeading = z.aimAngle;
+            if (exposedNearby.isPlayer) {
+              ctx.audio.play('clubWindup', isBrute ? 0.9 : 0.78);
+            }
+          }
+          continue;
+        }
+
+        if (ctx.isAlignedInFrontOfDoor(rm, z.x, z.y, z.radius)) {
+          activeBash.arrivedAtDoor = true;
+          activeBash.bashRemainingT -= dt;
+          z.aimAngle = Math.atan2(rm.door.y - z.y, rm.door.x - z.x);
+          z.facing = rm.door.x >= z.x ? 1 : -1;
+          z.walkPhase += dt * (isBrute ? 4.4 : 5.6);
+
+          if (activeBash.bashRemainingT <= 0) {
+            // Done bashing for 5-7s -> cleanly disengage back through the forest gate
+            ambientDoorBashStates.delete(z);
+            stalkerPursuitMemories.delete(z);
+            bruteInvestigateStates.delete(z);
+            z.ambushActive = false;
+            z.aggroNoiseT = 0;
+            z.noiseTargetX = undefined;
+            z.noiseTargetY = undefined;
+            ctx.zombieChasePaths.delete(z.id);
+          } else if (z.atkCd <= 0) {
+            z.atkPhase = 'windup';
+            z.atkWindupDur = windupDur;
+            z.atkPhaseT = windupDur;
+            z.atkHeading = z.aimAngle;
+            if (isBrute) {
+              const pSurv = ctx.getPlayerSurvivor();
+              if (pSurv && rm.ownerId === pSurv.id) {
+                if ((rm.doorBraceWarnT ?? 0) <= 0) {
+                  rm.doorBraceArmed = false;
+                }
+                rm.doorBraceWarnT = Math.max(rm.doorBraceWarnT ?? 0, windupDur);
+                ctx.forceHudSync = true;
+                ctx.audio.play('clubWindup', 0.85);
+              }
+            }
+          } else if (Math.abs(rm.door.outX - z.x) > 8 || Math.abs(rm.door.outY - z.y) > 6) {
+            moveZombieTowardPoint(ctx, z, rm.door.outX, rm.door.outY, z.speed * slowMult * 0.72, dt, true);
+            z.aimAngle = Math.atan2(rm.door.y - z.y, rm.door.x - z.x);
+            z.facing = rm.door.x >= z.x ? 1 : -1;
+          }
+          continue;
+        }
+
+        // March cleanly through the forest gate & mansion corridor to rm.door.outX / outY
+        activeBash.approachRemainingT -= dt;
+        if (activeBash.approachRemainingT <= 0) {
+          ambientDoorBashStates.delete(z);
+          z.ambushActive = false;
+          z.aggroNoiseT = 0;
+          ctx.zombieChasePaths.delete(z.id);
+        } else {
+          const bashApproachSpd =
+            (isBrute
+              ? z.speed * 0.94
+              : Math.round(Config.ZOMBIE_ARCHETYPES.stalker.sprintSpd * ctx.zombieScaling.spdMult)) *
+            slowMult;
+          moveZombieTowardPoint(ctx, z, rm.door.outX, rm.door.outY, bashApproachSpd, dt, true);
+          z.walkPhase += dt * (isBrute ? 5.8 : 10.4);
+          continue;
+        }
+      }
+    }
 
     if (!isBrute) {
       // =====================================================================
@@ -1654,6 +1966,43 @@ export function updateWoods(ctx: WoodsSystemContext, dt: number): void {
       } else {
         const mem = stalkerPursuitMemories.get(z);
         if (mem && mem.memoryT > 0) {
+          // If the chased survivor just retreated safely inside their closed room,
+          // cross cleanly through the forest gate and bash their room door for 5-7 seconds!
+          const chased = ctx.survivors.find((sv) => sv.id === mem.targetId && sv.alive);
+          const chasedRm =
+            chased && chased.roomId !== null && ctx.isSafelyInLockedRoom(chased)
+              ? (ctx.rooms[chased.roomId] ?? null)
+              : null;
+          if (
+            chased &&
+            chasedRm &&
+            !chasedRm.doorBroken &&
+            Math.hypot(chasedRm.door.outX - z.x, chasedRm.door.outY - z.y) <= 580
+          ) {
+            ambientDoorBashStates.set(z, {
+              roomId: chasedRm.id,
+              targetSurvivorId: chased.id,
+              bashRemainingT:
+                AMBIENT_DOOR_BASH_MIN_SEC +
+                Math.random() * (AMBIENT_DOOR_BASH_MAX_SEC - AMBIENT_DOOR_BASH_MIN_SEC),
+              approachRemainingT: 10.0,
+              arrivedAtDoor: false,
+            });
+            stalkerPursuitMemories.delete(z);
+            ctx.zombieChasePaths.delete(z.id);
+            moveZombieTowardPoint(
+              ctx,
+              z,
+              chasedRm.door.outX,
+              chasedRm.door.outY,
+              stalkerSprintSpd * slowMult,
+              dt,
+              true,
+            );
+            z.walkPhase += dt * 10.4;
+            continue;
+          }
+
           z.ambushActive = true;
           mem.memoryT = Math.max(0, mem.memoryT - dt);
           const ldx = mem.lastSeenX - z.x;
@@ -1692,15 +2041,7 @@ export function updateWoods(ctx: WoodsSystemContext, dt: number): void {
           const hdy = z.homeY - z.y;
           const hd = Math.hypot(hdx, hdy);
           if (hd > 14) {
-            if (isPointInMansion(z.x, z.y)) {
-              moveZombieTowardPoint(ctx, z, z.homeX, z.homeY, z.speed * 0.54 * slowMult, dt, true);
-            } else {
-              const step = z.speed * 0.54 * slowMult * dt;
-              ctx.nav.moveWithCollision(z, (hdx / hd) * step, (hdy / hd) * step, ctx.rooms, false);
-              keepOutsideMansion();
-              if (Math.abs(hdx) > 1) z.facing = hdx > 0 ? 1 : -1;
-              z.aimAngle = Math.atan2(hdy, hdx);
-            }
+            moveZombieTowardPoint(ctx, z, z.homeX, z.homeY, z.speed * 0.54 * slowMult, dt, true);
             z.walkPhase += dt * 4.4;
           } else {
             ctx.zombieChasePaths.delete(z.id);
@@ -1775,13 +2116,21 @@ export function updateWoods(ctx: WoodsSystemContext, dt: number): void {
             z.noiseTargetX = heardRp.x;
             z.noiseTargetY = heardRp.y;
             z.heardRippleT = 1.25;
-            if (!wasEngaged || prevDist > 18 || !bruteInvestigateStates.has(z)) {
+            const existingBState = bruteInvestigateStates.get(z);
+            const sourceSurvId =
+              heardRp.sourceId && heardRp.sourceId !== 'decoy'
+                ? heardRp.sourceId
+                : existingBState?.lastChasedSurvivorId;
+            if (!wasEngaged || prevDist > 18 || !existingBState) {
               bruteInvestigateStates.set(z, {
                 inspectT: BRUTE_INVESTIGATE_PAUSE_SEC,
                 arrived: false,
                 stuckT: 0,
                 scanPhase: 0,
+                lastChasedSurvivorId: sourceSurvId,
               });
+            } else if (sourceSurvId) {
+              existingBState.lastChasedSurvivorId = sourceSurvId;
             }
           }
         }
@@ -1831,6 +2180,46 @@ export function updateWoods(ctx: WoodsSystemContext, dt: number): void {
             };
             bruteInvestigateStates.set(z, bState);
           }
+          // If the survivor whose noise lured this Brute retreated into their closed room, bash their door for 5-7s!
+          if (bState.lastChasedSurvivorId) {
+            const chased = ctx.survivors.find(
+              (sv) => sv.id === bState!.lastChasedSurvivorId && sv.alive,
+            );
+            const chasedRm =
+              chased && chased.roomId !== null && ctx.isSafelyInLockedRoom(chased)
+                ? (ctx.rooms[chased.roomId] ?? null)
+                : null;
+            if (
+              chased &&
+              chasedRm &&
+              !chasedRm.doorBroken &&
+              Math.hypot(chasedRm.door.outX - z.x, chasedRm.door.outY - z.y) <= 540
+            ) {
+              ambientDoorBashStates.set(z, {
+                roomId: chasedRm.id,
+                targetSurvivorId: chased.id,
+                bashRemainingT:
+                  AMBIENT_DOOR_BASH_MIN_SEC +
+                  Math.random() * (AMBIENT_DOOR_BASH_MAX_SEC - AMBIENT_DOOR_BASH_MIN_SEC),
+                approachRemainingT: 11.0,
+                arrivedAtDoor: false,
+              });
+              bruteInvestigateStates.delete(z);
+              ctx.zombieChasePaths.delete(z.id);
+              moveZombieTowardPoint(
+                ctx,
+                z,
+                chasedRm.door.outX,
+                chasedRm.door.outY,
+                z.speed * 0.92 * slowMult,
+                dt,
+                true,
+              );
+              z.walkPhase += dt * 5.6;
+              continue;
+            }
+          }
+
           const ndx = z.noiseTargetX! - z.x;
           const ndy = z.noiseTargetY! - z.y;
           const nd = Math.hypot(ndx, ndy);
@@ -1876,15 +2265,7 @@ export function updateWoods(ctx: WoodsSystemContext, dt: number): void {
         const hdy = z.homeY - z.y;
         const hd = Math.hypot(hdx, hdy);
         if (hd > 16) {
-          if (isPointInMansion(z.x, z.y)) {
-            moveZombieTowardPoint(ctx, z, z.homeX, z.homeY, z.speed * 0.44 * slowMult, dt, true);
-          } else {
-            const step = z.speed * 0.44 * slowMult * dt;
-            ctx.nav.moveWithCollision(z, (hdx / hd) * step, (hdy / hd) * step, ctx.rooms, false);
-            keepOutsideMansion();
-            if (Math.abs(hdx) > 1) z.facing = hdx > 0 ? 1 : -1;
-            z.aimAngle = Math.atan2(hdy, hdx);
-          }
+          moveZombieTowardPoint(ctx, z, z.homeX, z.homeY, z.speed * 0.44 * slowMult, dt, true);
           z.walkPhase += dt * 3.4;
         } else {
           ctx.zombieChasePaths.delete(z.id);
@@ -1910,9 +2291,12 @@ export function moveZombieTowardPoint(
   if (dist <= 1) return;
   const step = speed * dt;
 
+  const zInMansion = isPointInMansion(z.x, z.y);
+  const tInMansion = isPointInMansion(tx, ty);
+  const crossingGate = zInMansion !== tInMansion;
   const needsMansionNav =
-    (isPointInMansion(z.x, z.y) || isPointInMansion(tx, ty)) &&
-    !ctx.nav.hasLineOfSight(z.x, z.y, tx, ty, ctx.rooms);
+    crossingGate ||
+    ((zInMansion || tInMansion) && !ctx.nav.hasLineOfSight(z.x, z.y, tx, ty, ctx.rooms));
 
   if (!needsMansionNav) {
     ctx.zombieChasePaths.delete(z.id);
@@ -1926,11 +2310,11 @@ export function moveZombieTowardPoint(
   if (cached) {
     cached.cd = Math.max(0, cached.cd - dt);
   }
+  const targetShifted = cached ? Math.hypot(cached.tx - tx, cached.ty - ty) > 48 : true;
   if (
     !cached ||
-    cached.cd <= 0 ||
     cached.idx >= cached.path.length ||
-    Math.hypot(cached.tx - tx, cached.ty - ty) > 44
+    (cached.cd <= 0 && (targetShifted || cached.path.length === 0))
   ) {
     const path = ctx.nav.findPath(
       z.x,
@@ -1941,13 +2325,27 @@ export function moveZombieTowardPoint(
       { id: `z_${z.id}` },
       isMonsterNav,
     );
-    cached = { path, idx: 0, tx, ty, cd: 0.65 };
+    // Critical gate anti-spin pruner: skip initial gate-approach waypoint if zombie is already
+    // inside the gate threshold and closer to the next waypoint, preventing 180-degree gate spin loops!
+    while (path.length >= 2) {
+      const w0 = path[0];
+      const w1 = path[1];
+      const d01 = Math.hypot(w1.x - w0.x, w1.y - w0.y);
+      const dz1 = Math.hypot(w1.x - z.x, w1.y - z.y);
+      const dz0 = Math.hypot(w0.x - z.x, w0.y - z.y);
+      if (dz0 <= 22 || (dz1 < d01 && dz0 < d01 + 28)) {
+        path.shift();
+      } else {
+        break;
+      }
+    }
+    cached = { path, idx: 0, tx, ty, cd: 0.45 };
     ctx.zombieChasePaths.set(z.id, cached);
   }
 
   while (cached.idx < cached.path.length) {
     const wp = cached.path[cached.idx];
-    if (Math.hypot(wp.x - z.x, wp.y - z.y) <= 14) {
+    if (Math.hypot(wp.x - z.x, wp.y - z.y) <= 22) {
       cached.idx++;
     } else {
       break;
@@ -2068,13 +2466,19 @@ export function resolveZombieClubStrike(
   }
   if (hitAnySurvivor) return;
 
-  // 2. Heavy Brute / Raid Door Slam (+ Perfect Brace parry counter for Brutes!)
+  // 2. Heavy Brute / Raid / Chasing Ambient Zombie Door Slam (+ Perfect Brace parry counter for Brutes!)
   if (
     doorRm &&
     !doorRm.doorBroken &&
     ctx.isAlignedInFrontOfDoor(doorRm, z.x, z.y, z.radius, 24, 24)
   ) {
-    let doorDmg = isBrute ? Math.round(z.dmg * 1.22) : z.dmg;
+    const esDoorDmg = (z as EmeraldStalkerZombie).doorDmg;
+    let doorDmg =
+      esDoorDmg !== undefined
+        ? esDoorDmg
+        : isBrute
+          ? Math.round(z.dmg * 1.22)
+          : z.dmg;
     const braced = isBrute && Boolean(doorRm.doorBraceArmed);
     if (braced) {
       doorRm.doorBraceArmed = false;

@@ -5,6 +5,7 @@ import type { MonsterDamageOpts } from './combatSystem';
 import type { GridNav } from './nav';
 import type { RaidZombieMeta } from './woodsSystem';
 import { isPointInMansion } from './worldGeometry';
+import { accountStorageService } from '../services/accountStorage';
 import type { MonsterRaceEngine } from '../monster/monsterRaceEngine';
 import type { MonsterSkillEngine } from '../monster/monsterSkillEngine';
 import type {
@@ -18,6 +19,7 @@ import type {
   Projectile,
   Room,
   Survivor,
+  TurretEvolutionKind,
   UnclaimedRoomProp,
   WoodlandZombie,
 } from './types';
@@ -31,6 +33,47 @@ export const TURRET_DOOR_PORCH_DEPTH = 96; // Exterior doorway porch covering fu
 export const TURRET_DOOR_PORCH_HALF_W = 94; // Lateral door-frame envelope covering angled corner door attackers
 export const TURRET_HALLWAY_HALF_MARGIN = 4; // Strict corridor centerline guard preventing cross-hallway sniping
 export const TURRET_DOOR_BOX_REACH = 80; // Max door-AABB distance for exterior door defenders (exceeds 74px monster & 54px zombie attack reach)
+
+export const COMMAND_AURA_BASE_BONUS = 0.15;
+
+export const TURRET_EVO_UNLOCK_ACCOUNT_LV = Config.TURRET_EVOLUTIONS.unlockAccountLv;
+export const TURRET_SHOCK_SLOW_PCT = 0.25;
+export const TURRET_SHOCK_SLOW_DUR = 2.0;
+export const TURRET_SHOCK_STUN_INTERVAL = 5.0;
+export const TURRET_SHOCK_STUN_DUR = 0.5;
+export const TURRET_SHOCK_TRACER_COL = '#a855f7';
+export const TURRET_EXECUTIONER_TRACER_COL = '#f43f5e';
+
+const pendingTurretEvolutionBySlot = new Map<number, TurretEvolutionKind>();
+
+export function isTurretEvolutionUnlocked(accountLevel?: number): boolean {
+  const lv = accountLevel ?? accountStorageService.getProfile().level;
+  return Math.max(1, Math.round(lv || 1)) >= TURRET_EVO_UNLOCK_ACCOUNT_LV;
+}
+
+export function queueTurretEvolutionForSlot(slotIdx: number, evo: TurretEvolutionKind): void {
+  pendingTurretEvolutionBySlot.set(slotIdx, evo);
+}
+
+export function peekPendingTurretEvolutionForSlot(
+  slotIdx: number,
+): TurretEvolutionKind | undefined {
+  return pendingTurretEvolutionBySlot.get(slotIdx);
+}
+
+export function consumePendingTurretEvolutionForSlot(
+  slotIdx: number,
+): TurretEvolutionKind | undefined {
+  const evo = pendingTurretEvolutionBySlot.get(slotIdx);
+  if (evo !== undefined) {
+    pendingTurretEvolutionBySlot.delete(slotIdx);
+  }
+  return evo;
+}
+
+export function clearPendingTurretEvolutions(): void {
+  pendingTurretEvolutionBySlot.clear();
+}
 
 export interface RoomDefenseContext {
   readonly audio: AudioPort;
@@ -56,11 +99,14 @@ export interface RoomDefenseContext {
   readonly alliedDemonProjectiles: WeakMap<Projectile, number>;
   readonly monsterSkillEngine: MonsterSkillEngine;
   readonly monsterRaceEngine: MonsterRaceEngine;
+  readonly matchElapsedSec: number;
+  readonly bedOverdriveT: number;
   prevDoorBraceWindow: boolean;
   forceHudSync: boolean;
   readonly onEventFeed: ((text: string, tone: EventFeedTone) => void) | null;
   getPlayerSurvivor(): Survivor | null;
   getPlayerContractModifiers(): ContractModifiers;
+  hasPlayerContract(contractId: string): boolean;
   moveUnclaimedPropToRoom(prop: UnclaimedRoomProp, rm: Room): void;
   isDoorBraceWindowActive(rm: Room): boolean;
   inRoom(x: number, y: number, r: Room): boolean;
@@ -117,6 +163,7 @@ export function getSlotOverclockBonus(room: Room, slotIdx: number, includeEmpty 
 }
 
 export function createRooms(): Room[] {
+  clearPendingTurretEvolutions();
   const T = Config.TILE;
   // 6 equal 5x8 Survivor Rooms (North 0/1, Mid 2/3, South 4/5) flanking the central vertical corridor
   // with the Grand West-East Forest Corridor at rows 19..21 between Mid & South tiers.
@@ -357,10 +404,36 @@ export function claimRoomForSurvivor(ctx: RoomDefenseContext, s: Survivor, rm: R
   }
 }
 
+export function getCommandAuraBonus(ctx: RoomDefenseContext, owner: Survivor): number {
+  if (owner.isPlayer && ctx.hasPlayerContract('shadow_twin')) {
+    return owner.isSleeping ? COMMAND_AURA_BASE_BONUS * 2 : COMMAND_AURA_BASE_BONUS;
+  }
+  return owner.isSleeping ? COMMAND_AURA_BASE_BONUS : 0;
+}
+
+export function getEffectiveBedIncome(
+  ctx: RoomDefenseContext,
+  s: Survivor,
+  bedLv: number,
+): number {
+  const bedCfg = Config.BEDS[bedLv] ?? Config.BEDS[0];
+  const bedActive = s.isSleeping || (s.isPlayer && ctx.hasPlayerContract('shadow_twin'));
+  if (!bedActive) return 0;
+
+  if (s.isPlayer && ctx.hasPlayerContract('shrine_addict')) {
+    // Shrine Addict: Bed Overdrive = 3x income; without Overdrive base Bed income is $0/s
+    return ctx.bedOverdriveT > 0 ? bedCfg.inc * 3 : 0;
+  }
+  if (s.isPlayer && ctx.bedOverdriveT > 0) {
+    return bedCfg.overdriveInc;
+  }
+  return bedCfg.inc;
+}
+
 export function getIncomeRate(ctx: RoomDefenseContext, s: Survivor): number {
   if (s.roomId === null) return 0;
   const r = ctx.rooms[s.roomId];
-  let tot = s.isSleeping ? Config.BEDS[r.bedLv].inc : 0;
+  let tot = getEffectiveBedIncome(ctx, s, r.bedLv);
   if (r.powerCutT <= 0) {
     for (let i = 0; i < r.slots.length; i++) {
       const sl = r.slots[i];
@@ -372,6 +445,9 @@ export function getIncomeRate(ctx: RoomDefenseContext, s: Survivor): number {
   }
   if (s.isPlayer) {
     tot *= ctx.getPlayerContractModifiers().incomeMult;
+    if (ctx.hasPlayerContract('grave_robber') && ctx.matchElapsedSec < 60) {
+      tot *= 0.5;
+    }
   }
   if (ctx.nightEvent?.id === 'blood_moon' && ctx.nightEvent.timer > 0) {
     tot *= 2;
@@ -734,11 +810,14 @@ export function updateRooms(ctx: RoomDefenseContext, dt: number): void {
           ctx.spawnParticles(sl.x, sl.y - 12, boostMult > 1 ? '#fde047' : '#4ade80', 3, 38);
           if (owner.isPlayer) {
             const bloodMoonMult = bloodMoonActive ? 2 : 1;
+            const graveRobberMult =
+              ctx.hasPlayerContract('grave_robber') && ctx.matchElapsedSec < 60 ? 0.5 : 1;
             const incVal =
               Math.round(
                 Config.PRINTERS[b.lv].inc *
                   boostMult *
                   ctx.getPlayerContractModifiers().incomeMult *
+                  graveRobberMult *
                   bloodMoonMult *
                   10,
               ) / 10;
@@ -843,6 +922,25 @@ export function updateRooms(ctx: RoomDefenseContext, dt: number): void {
         }
       } else {
         // Auto Turret (strict own-room & doorway porch kill-zone + 0.32s lock-on telegraph)
+        if (b.lv >= 4 && !b.turretEvo) {
+          if (owner.isPlayer) {
+            const pendingEvo = consumePendingTurretEvolutionForSlot(slotIdx);
+            if (pendingEvo) {
+              b.turretEvo = pendingEvo;
+              b.shockStunCd = 0;
+              const evoCol =
+                pendingEvo === 'shock' ? TURRET_SHOCK_TRACER_COL : TURRET_EXECUTIONER_TRACER_COL;
+              const evoLabel = pendingEvo === 'shock' ? 'SHOCK TURRET!' : 'EXECUTIONER!';
+              ctx.spawnParticles(sl.x, sl.y - 8, evoCol, 14, 96);
+              ctx.spawnFloat(sl.x, sl.y - 24, evoLabel, evoCol);
+            } else if (isTurretEvolutionUnlocked()) {
+              b.turretEvo = 'executioner';
+            }
+          } else if (isTurretEvolutionUnlocked()) {
+            b.turretEvo = 'executioner';
+          }
+        }
+        const activeTurretEvo = b.lv >= 4 ? b.turretEvo : undefined;
         if (b.stun > 0) {
           b.stun = Math.max(0, b.stun - dt);
           b.lockActive = false;
@@ -857,7 +955,10 @@ export function updateRooms(ctx: RoomDefenseContext, dt: number): void {
           b.lockChirpDone = false;
           continue;
         }
-        const cfg = Config.TURRETS[b.lv];
+        if (activeTurretEvo === 'shock' && (b.shockStunCd ?? 0) > 0) {
+          b.shockStunCd = Math.max(0, (b.shockStunCd ?? 0) - dt);
+        }
+        const cfg = Config.TURRETS[b.lv] ?? Config.TURRETS[Config.TURRETS.length - 1];
         const roomDefenseSearchRng = Math.max(cfg.rng, 340);
         const rawDecoy = ctx.monsterRaceEngine.findDecoyShadowInRange(
           sl.x,
@@ -939,16 +1040,69 @@ export function updateRooms(ctx: RoomDefenseContext, dt: number): void {
           }
 
           if (b.lockT >= TURRET_LOCK_DURATION && b.cd <= 0) {
+            const targetIsBoss =
+              !targetIsDecoy && !targetIsAlliedDemon && !targetIsZombie && monsterInRange && Boolean(m);
+            const targetIsBrute =
+              targetIsZombie && Boolean(nearZombie && nearZombie.archetype === 'brute');
+            const bossBelowHalfHp = Boolean(
+              targetIsBoss &&
+                m &&
+                m.hp / Math.max(1, m.maxHp) <
+                  Config.TURRET_EVOLUTIONS.executioner.lowHpThresholdPct,
+            );
+
+            let effectiveDps: number = cfg.dps;
+            let effectiveCd: number = cfg.cd;
+            let tracerCol = cfg.laser ? '#38bdf8' : '#facc15';
+            let stunDur: number | undefined;
+
+            if (activeTurretEvo === 'shock') {
+              effectiveDps = Config.TURRET_EVOLUTIONS.shock.dps;
+              effectiveCd = Config.TURRET_EVOLUTIONS.shock.cd;
+              tracerCol = TURRET_SHOCK_TRACER_COL;
+              if (targetIsBoss && m && (m.dodgeIframeT ?? 0) <= 0 && m.phantomStepT <= 0) {
+                m.slowPct = Math.max(m.slowPct, TURRET_SHOCK_SLOW_PCT);
+                m.slowT = Math.max(m.slowT, TURRET_SHOCK_SLOW_DUR);
+              } else if (targetIsZombie && nearZombie) {
+                nearZombie.slowPct = Math.max(nearZombie.slowPct ?? 0, TURRET_SHOCK_SLOW_PCT);
+                nearZombie.slowT = Math.max(nearZombie.slowT ?? 0, TURRET_SHOCK_SLOW_DUR);
+              }
+              if ((targetIsBoss || targetIsBrute) && (b.shockStunCd ?? 0) <= 0) {
+                b.shockStunCd = TURRET_SHOCK_STUN_INTERVAL;
+                stunDur = TURRET_SHOCK_STUN_DUR;
+                if (targetIsBoss && m) {
+                  ctx.spawnParticles(m.x, m.y - 14, TURRET_SHOCK_TRACER_COL, 6, 85);
+                  ctx.spawnFloat(m.x, m.y - 32, '⚡ SHOCK 0.5s', '#d8b4fe');
+                } else if (targetIsBrute && nearZombie) {
+                  ctx.spawnParticles(nearZombie.x, nearZombie.y - 10, TURRET_SHOCK_TRACER_COL, 5, 75);
+                  ctx.spawnFloat(nearZombie.x, nearZombie.y - 24, '⚡ STUN', '#d8b4fe');
+                }
+              }
+            } else if (activeTurretEvo === 'executioner') {
+              effectiveDps = bossBelowHalfHp
+                ? Config.TURRET_EVOLUTIONS.executioner.lowHpDps
+                : Config.TURRET_EVOLUTIONS.executioner.dps;
+              effectiveCd = Config.TURRET_EVOLUTIONS.executioner.cd;
+              tracerCol = bossBelowHalfHp ? '#ff1744' : TURRET_EXECUTIONER_TRACER_COL;
+            }
+
             const bloodMoonFireMult = bloodMoonActive ? 1.2 : 1;
-            const shotCd = cfg.cd / (boostMult * bloodMoonFireMult);
+            const commandAuraMult = 1 + getCommandAuraBonus(ctx, owner);
+            const hasMercenaryGuns = owner.isPlayer && ctx.hasPlayerContract('mercenary_guns');
+            const contractFireRateMult = hasMercenaryGuns ? 1.35 : 1;
+            const contractTurretDmgMult = hasMercenaryGuns ? 1.65 : 1;
+            const shotCd =
+              effectiveCd /
+              (boostMult * bloodMoonFireMult * contractFireRateMult * commandAuraMult);
             b.cd = shotCd;
             b.recoil = 1;
             b.muzzleT = 0.11;
             const mx = sl.x + Math.cos(b.angle) * 16;
             const my = sl.y - 10 + Math.sin(b.angle) * 16;
-            const turretDmgMult = owner.isPlayer
-              ? ctx.getPlayerContractModifiers().damageMult
-              : 1;
+            const turretDmgMult =
+              (owner.isPlayer ? ctx.getPlayerContractModifiers().damageMult : 1) *
+              contractTurretDmgMult *
+              commandAuraMult;
             const proj: Projectile = {
               x: mx,
               y: my,
@@ -957,8 +1111,8 @@ export function updateRooms(ctx: RoomDefenseContext, dt: number): void {
               tx,
               ty,
               speed: cfg.laser ? 780 : 560,
-              dmg: cfg.dps * cfg.cd * turretDmgMult,
-              col: cfg.laser ? '#38bdf8' : '#facc15',
+              dmg: effectiveDps * effectiveCd * turretDmgMult,
+              col: tracerCol,
               isPlayer: owner.isPlayer,
               laser: cfg.laser,
               knockback: 0,
@@ -967,6 +1121,8 @@ export function updateRooms(ctx: RoomDefenseContext, dt: number): void {
               shooterId: targetIsZombie ? owner.id : undefined,
               sourceRoomId: rm.id,
               sourceSlotIdx: slotIdx,
+              stunDur,
+              turretEvo: activeTurretEvo,
             };
             // Room turret bolts fire out of their own doorway lane and must never be absorbed by their own closed door.
             ctx.doorGrateProjectiles.add(proj);
@@ -976,7 +1132,13 @@ export function updateRooms(ctx: RoomDefenseContext, dt: number): void {
               ctx.alliedDemonProjectiles.set(proj, nearAlliedDemon.id);
             }
             ctx.projectiles.push(proj);
-            ctx.spawnParticles(mx, my, cfg.laser ? '#7dd3fc' : '#fde047', 3, 70);
+            ctx.spawnParticles(
+              mx,
+              my,
+              activeTurretEvo ? tracerCol : cfg.laser ? '#7dd3fc' : '#fde047',
+              3,
+              70,
+            );
             if (owner.isPlayer || (monsterInRange && m?.isPlayer)) {
               ctx.audio.play(cfg.laser ? 'laser' : 'turret', owner.isPlayer ? 0.9 : 0.55);
             }

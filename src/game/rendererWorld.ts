@@ -1,20 +1,52 @@
 import { Config } from './config';
 import { isRectInFrustum, type CameraFrustum } from './rendererVfx';
 import { FOREST_ZONE_1_MAX_DEPTH, FOREST_ZONE_2_MAX_DEPTH } from './woodsSystem';
+import {
+  MINI_BOSS_MIN_ACCOUNT_LEVEL,
+  ZONE2_INNER_DEPTH,
+  ZONE2_MIN_ACCOUNT_LEVEL,
+} from './worldGeometry';
 import type { FloorStyle, Room } from './types';
 
 const MAX_TERRAIN_CACHE_DIM = 4096;
 const DASH_8_8: number[] = [8, 8];
 const DASH_6_6: number[] = [6, 6];
+const DASH_12_6: number[] = [12, 6];
 const TWO_PI = 6.2831853;
 
-const ROOM_FLOOR_FILL: Record<FloorStyle, string> = {
+export type MapVisualTier = 0 | 1 | 2;
+
+export function getMapVisualTier(matchAccountLevel: number): MapVisualTier {
+  if (matchAccountLevel >= MINI_BOSS_MIN_ACCOUNT_LEVEL) return 2;
+  if (matchAccountLevel >= ZONE2_MIN_ACCOUNT_LEVEL) return 1;
+  return 0;
+}
+
+const ROOM_FLOOR_FILL_T0: Record<FloorStyle, string> = {
   wood: '#211c18',
   checker: '#1c2029',
   slate: '#1a222b',
   velvet: '#241925',
   terra: '#241c1a',
   rug: '#192320',
+};
+
+const ROOM_FLOOR_FILL_T1: Record<FloorStyle, string> = {
+  wood: '#1b1822',
+  checker: '#171c29',
+  slate: '#151e2c',
+  velvet: '#201629',
+  terra: '#1f1821',
+  rug: '#141f23',
+};
+
+const ROOM_FLOOR_FILL_T2: Record<FloorStyle, string> = {
+  wood: '#1d141c',
+  checker: '#191623',
+  slate: '#171825',
+  velvet: '#261423',
+  terra: '#24151b',
+  rug: '#161b20',
 };
 
 export interface HellGateRenderBounds {
@@ -63,26 +95,99 @@ function computeRoomLayoutHash(rooms: readonly Room[]): number {
   return h;
 }
 
-function drawNorthForestWing(ctx: CanvasRenderingContext2D, f: CameraFrustum): void {
+function drawBoundaryCairnsHorizontal(
+  ctx: CanvasRenderingContext2D,
+  y: number,
+  minX: number,
+  maxX: number,
+  tier: MapVisualTier,
+): void {
+  const runeCol = tier === 2 ? 'rgba(244, 63, 94, 0.62)' : 'rgba(168, 85, 247, 0.56)';
+  for (let x = minX + 90; x <= maxX - 90; x += 175) {
+    ctx.fillStyle = '#1e293b';
+    ctx.beginPath();
+    ctx.arc(x, y, 6, 0, TWO_PI);
+    ctx.fill();
+    ctx.strokeStyle = runeCol;
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+    ctx.fillStyle = runeCol;
+    ctx.fillRect(x - 1.5, y - 1.5, 3, 3);
+  }
+}
+
+function drawBoundaryCairnsVertical(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  minY: number,
+  maxY: number,
+  tier: MapVisualTier,
+): void {
+  const runeCol = tier === 2 ? 'rgba(244, 63, 94, 0.62)' : 'rgba(168, 85, 247, 0.56)';
+  for (let y = minY + 95; y <= maxY - 95; y += 175) {
+    ctx.fillStyle = '#1e293b';
+    ctx.beginPath();
+    ctx.arc(x, y, 6, 0, TWO_PI);
+    ctx.fill();
+    ctx.strokeStyle = runeCol;
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+    ctx.fillStyle = runeCol;
+    ctx.fillRect(x - 1.5, y - 1.5, 3, 3);
+  }
+}
+
+function drawNorthForestWing(
+  ctx: CanvasRenderingContext2D,
+  f: CameraFrustum,
+  tier: MapVisualTier,
+  zone2Unlocked: boolean,
+): void {
   const ww = Config.WOODS_MAX_X - Config.WOODS_MIN_X;
   const northH = Config.WOODS_MAX_Y - Config.WOODS_MIN_Y;
   if (!isRectInFrustum(Config.WOODS_MIN_X, Config.WOODS_MIN_Y, ww, northH, f)) return;
 
   const z1Y = -FOREST_ZONE_1_MAX_DEPTH;
   const z2Y = -FOREST_ZONE_2_MAX_DEPTH;
-  ctx.fillStyle = '#0c1510';
+  const deepY = -ZONE2_INNER_DEPTH;
+
+  // Base terrain bands tailored by visual overhaul tier
+  ctx.fillStyle = tier === 2 ? '#120a14' : tier === 1 ? '#0a0f18' : '#0c1510';
   ctx.fillRect(Config.WOODS_MIN_X, Config.WOODS_MIN_Y, ww, z2Y - Config.WOODS_MIN_Y);
-  ctx.fillStyle = '#101d16';
+  ctx.fillStyle = tier === 2 ? '#14111c' : tier === 1 ? '#0e1722' : '#101d16';
   ctx.fillRect(Config.WOODS_MIN_X, z2Y, ww, z1Y - z2Y);
-  ctx.fillStyle = '#15251c';
+  ctx.fillStyle = tier === 2 ? '#181822' : tier === 1 ? '#122026' : '#15251c';
   ctx.fillRect(Config.WOODS_MIN_X, z1Y, ww, Config.WOODS_MAX_Y - z1Y);
 
+  // Zone 2 Deep Forest outer ring (Lv.15+): distinct dark eldritch ground tint & sparse open-field markers
+  if (zone2Unlocked) {
+    ctx.fillStyle = tier === 2 ? 'rgba(69, 10, 32, 0.44)' : 'rgba(30, 18, 54, 0.46)';
+    ctx.fillRect(Config.WOODS_MIN_X, Config.WOODS_MIN_Y, ww, deepY - Config.WOODS_MIN_Y);
+
+    // Subtle eldritch open-field ground rings for spatial orientation while dodging
+    ctx.strokeStyle = tier === 2 ? 'rgba(244, 63, 94, 0.14)' : 'rgba(168, 85, 247, 0.14)';
+    ctx.lineWidth = 1.5;
+    for (let cx = -280; cx <= 1000; cx += 320) {
+      ctx.beginPath();
+      ctx.arc(cx, -420, 56, 0, TWO_PI);
+      ctx.stroke();
+    }
+  }
+
+  // Overhaul #1/#2 richer forest shadows & moonlight mist bands
+  if (tier >= 1) {
+    ctx.fillStyle = tier === 2 ? 'rgba(159, 18, 57, 0.08)' : 'rgba(56, 189, 248, 0.05)';
+    ctx.fillRect(Config.WOODS_MIN_X, -295, ww, 58);
+    ctx.fillStyle = 'rgba(2, 6, 23, 0.24)';
+    ctx.fillRect(Config.WOODS_MIN_X, Config.WOODS_MIN_Y, ww, 42);
+  }
+
   // Flagstone forest entry path out of North Gate
-  ctx.fillStyle = 'rgba(148, 163, 184, 0.11)';
+  ctx.fillStyle = tier === 2 ? 'rgba(244, 63, 94, 0.12)' : 'rgba(148, 163, 184, 0.11)';
   ctx.fillRect(Config.WOODS_GATE_X - 42, -140, 84, 140);
 
   ctx.save();
-  ctx.strokeStyle = 'rgba(74, 222, 128, 0.24)';
+  ctx.strokeStyle = tier === 2 ? 'rgba(251, 113, 133, 0.25)' : 'rgba(74, 222, 128, 0.24)';
   ctx.lineWidth = 1;
   ctx.setLineDash(DASH_8_8);
   ctx.beginPath();
@@ -91,38 +196,80 @@ function drawNorthForestWing(ctx: CanvasRenderingContext2D, f: CameraFrustum): v
   ctx.moveTo(Config.WOODS_MIN_X, z2Y);
   ctx.lineTo(Config.WOODS_MAX_X, z2Y);
   ctx.stroke();
+
+  // Clear subtle Zone 1 / Zone 2 boundary line & stone ward cairns
+  if (zone2Unlocked) {
+    ctx.strokeStyle = tier === 2 ? 'rgba(244, 63, 94, 0.48)' : 'rgba(192, 132, 252, 0.44)';
+    ctx.lineWidth = 1.6;
+    ctx.setLineDash(DASH_12_6);
+    ctx.beginPath();
+    ctx.moveTo(Config.WOODS_MIN_X, deepY);
+    ctx.lineTo(Config.WOODS_MAX_X, deepY);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    drawBoundaryCairnsHorizontal(ctx, deepY, Config.WOODS_MIN_X, Config.WOODS_MAX_X, tier);
+  }
   ctx.restore();
 
   ctx.font = 'bold 9px monospace';
   ctx.textAlign = 'left';
-  ctx.fillStyle = 'rgba(134, 239, 172, 0.58)';
+  ctx.fillStyle = tier === 2 ? 'rgba(253, 164, 175, 0.62)' : 'rgba(134, 239, 172, 0.58)';
   ctx.fillText('N · WHISPERING CANOPY', 24, z1Y + 14);
-  ctx.fillStyle = 'rgba(94, 234, 212, 0.55)';
-  ctx.fillText('ZONE 2 · MID CANOPY', 24, z2Y + 14);
-  ctx.fillStyle = 'rgba(192, 132, 252, 0.62)';
-  ctx.fillText('ZONE 3 · DEEP CANOPY', 24, Config.WOODS_MIN_Y + 18);
+  if (zone2Unlocked) {
+    ctx.fillStyle = tier === 2 ? 'rgba(251, 113, 133, 0.72)' : 'rgba(216, 180, 254, 0.72)';
+    ctx.fillText('ZONE 2 · DEEP FOREST (OPEN FIELD)', 24, deepY - 8);
+  } else {
+    ctx.fillStyle = 'rgba(94, 234, 212, 0.55)';
+    ctx.fillText('ZONE 2 · MID CANOPY', 24, z2Y + 14);
+    ctx.fillStyle = 'rgba(192, 132, 252, 0.62)';
+    ctx.fillText('ZONE 3 · DEEP CANOPY', 24, Config.WOODS_MIN_Y + 18);
+  }
 }
 
-function drawWestForestWing(ctx: CanvasRenderingContext2D, f: CameraFrustum): void {
+function drawWestForestWing(
+  ctx: CanvasRenderingContext2D,
+  f: CameraFrustum,
+  tier: MapVisualTier,
+  zone2Unlocked: boolean,
+): void {
   const flankH = Config.WOODS_FLANK_MAX_Y;
   const westW = -Config.WOODS_MIN_X;
   if (!isRectInFrustum(Config.WOODS_MIN_X, 0, westW, flankH, f)) return;
 
   const z1X = -FOREST_ZONE_1_MAX_DEPTH;
   const z2X = -FOREST_ZONE_2_MAX_DEPTH;
-  ctx.fillStyle = '#10140f';
+  const deepX = -ZONE2_INNER_DEPTH;
+
+  ctx.fillStyle = tier === 2 ? '#140b14' : tier === 1 ? '#0c1118' : '#10140f';
   ctx.fillRect(Config.WOODS_MIN_X, 0, z2X - Config.WOODS_MIN_X, flankH);
-  ctx.fillStyle = '#151c14';
+  ctx.fillStyle = tier === 2 ? '#18121b' : tier === 1 ? '#111820' : '#151c14';
   ctx.fillRect(z2X, 0, z1X - z2X, flankH);
-  ctx.fillStyle = '#1a2318';
+  ctx.fillStyle = tier === 2 ? '#1d161d' : tier === 1 ? '#152024' : '#1a2318';
   ctx.fillRect(z1X, 0, 0 - z1X, flankH);
 
+  if (zone2Unlocked) {
+    ctx.fillStyle = tier === 2 ? 'rgba(69, 10, 32, 0.42)' : 'rgba(30, 18, 54, 0.46)';
+    ctx.fillRect(Config.WOODS_MIN_X, 0, deepX - Config.WOODS_MIN_X, flankH);
+    ctx.strokeStyle = tier === 2 ? 'rgba(244, 63, 94, 0.14)' : 'rgba(168, 85, 247, 0.14)';
+    ctx.lineWidth = 1.5;
+    for (let cy = 180; cy <= 1060; cy += 290) {
+      ctx.beginPath();
+      ctx.arc(-420, cy, 52, 0, TWO_PI);
+      ctx.stroke();
+    }
+  }
+
+  if (tier >= 1) {
+    ctx.fillStyle = 'rgba(2, 6, 23, 0.24)';
+    ctx.fillRect(Config.WOODS_MIN_X, 0, 38, flankH);
+  }
+
   // Stone approach trail from West Gate
-  ctx.fillStyle = 'rgba(217, 119, 6, 0.11)';
+  ctx.fillStyle = tier === 2 ? 'rgba(244, 63, 94, 0.12)' : 'rgba(217, 119, 6, 0.11)';
   ctx.fillRect(-150, Config.WEST_GATE_Y - 38, 150, 76);
 
   ctx.save();
-  ctx.strokeStyle = 'rgba(217, 119, 6, 0.22)';
+  ctx.strokeStyle = tier === 2 ? 'rgba(251, 113, 133, 0.24)' : 'rgba(217, 119, 6, 0.22)';
   ctx.lineWidth = 1;
   ctx.setLineDash(DASH_8_8);
   ctx.beginPath();
@@ -131,33 +278,99 @@ function drawWestForestWing(ctx: CanvasRenderingContext2D, f: CameraFrustum): vo
   ctx.moveTo(z2X, 0);
   ctx.lineTo(z2X, flankH);
   ctx.stroke();
+
+  if (zone2Unlocked) {
+    ctx.strokeStyle = tier === 2 ? 'rgba(244, 63, 94, 0.48)' : 'rgba(192, 132, 252, 0.44)';
+    ctx.lineWidth = 1.6;
+    ctx.setLineDash(DASH_12_6);
+    ctx.beginPath();
+    ctx.moveTo(deepX, 0);
+    ctx.lineTo(deepX, flankH);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    drawBoundaryCairnsVertical(ctx, deepX, 0, flankH, tier);
+  }
   ctx.restore();
 
   ctx.font = 'bold 9px monospace';
   ctx.textAlign = 'left';
-  ctx.fillStyle = 'rgba(251, 191, 36, 0.58)';
+  ctx.fillStyle = tier === 2 ? 'rgba(253, 164, 175, 0.62)' : 'rgba(251, 191, 36, 0.58)';
   ctx.fillText('W · BRAMBLE HOLLOW', Config.WOODS_MIN_X + 14, 24);
+  if (zone2Unlocked) {
+    ctx.fillStyle = tier === 2 ? 'rgba(251, 113, 133, 0.72)' : 'rgba(216, 180, 254, 0.72)';
+    ctx.fillText('ZONE 2 · WEST DEEP', Config.WOODS_MIN_X + 14, 40);
+  }
 }
 
-function drawEastForestWing(ctx: CanvasRenderingContext2D, f: CameraFrustum): void {
+function drawEastForestWing(
+  ctx: CanvasRenderingContext2D,
+  f: CameraFrustum,
+  tier: MapVisualTier,
+  zone2Unlocked: boolean,
+): void {
   const flankH = Config.WOODS_FLANK_MAX_Y;
   const eastW = Config.WOODS_MAX_X - Config.WORLD_W;
   if (!isRectInFrustum(Config.WORLD_W, 0, eastW, flankH, f)) return;
 
   const z1X = Config.WORLD_W + FOREST_ZONE_1_MAX_DEPTH;
   const z2X = Config.WORLD_W + FOREST_ZONE_2_MAX_DEPTH;
-  ctx.fillStyle = '#0d1920';
+  const deepX = Config.WORLD_W + ZONE2_INNER_DEPTH;
+
+  ctx.fillStyle = tier === 2 ? '#17121e' : tier === 1 ? '#0c1622' : '#0d1920';
   ctx.fillRect(Config.WORLD_W, 0, z1X - Config.WORLD_W, flankH);
-  ctx.fillStyle = '#0a141a';
+  ctx.fillStyle = tier === 2 ? '#130e19' : tier === 1 ? '#09121d' : '#0a141a';
   ctx.fillRect(z1X, 0, z2X - z1X, flankH);
-  ctx.fillStyle = '#081016';
+  ctx.fillStyle = tier === 2 ? '#110812' : tier === 1 ? '#070e18' : '#081016';
   ctx.fillRect(z2X, 0, Config.WOODS_MAX_X - z2X, flankH);
 
+  if (zone2Unlocked) {
+    ctx.fillStyle = tier === 2 ? 'rgba(88, 12, 36, 0.48)' : 'rgba(30, 18, 54, 0.44)';
+    ctx.fillRect(deepX, 0, Config.WOODS_MAX_X - deepX, flankH);
+    ctx.strokeStyle = tier === 2 ? 'rgba(244, 63, 94, 0.18)' : 'rgba(168, 85, 247, 0.15)';
+    ctx.lineWidth = 1.5;
+    for (let cy = 180; cy <= 1060; cy += 290) {
+      ctx.beginPath();
+      ctx.arc(Config.WORLD_W + 420, cy, 52, 0, TWO_PI);
+      ctx.stroke();
+    }
+
+    // Lv.30 East Mini-Boss Lair ancient crimson arena sigil
+    if (tier === 2) {
+      const lx = Config.WORLD_W + 420;
+      const ly = 560;
+      ctx.save();
+      ctx.strokeStyle = 'rgba(244, 63, 94, 0.42)';
+      ctx.lineWidth = 2.2;
+      ctx.beginPath();
+      ctx.arc(lx, ly, 86, 0, TWO_PI);
+      ctx.stroke();
+      ctx.strokeStyle = 'rgba(251, 191, 36, 0.28)';
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.arc(lx, ly, 68, 0, TWO_PI);
+      ctx.stroke();
+      // 8 radial rune notches
+      for (let k = 0; k < 8; k++) {
+        const a = (k * Math.PI) / 4;
+        ctx.beginPath();
+        ctx.moveTo(lx + Math.cos(a) * 68, ly + Math.sin(a) * 68);
+        ctx.lineTo(lx + Math.cos(a) * 86, ly + Math.sin(a) * 86);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+  }
+
+  if (tier >= 1) {
+    ctx.fillStyle = 'rgba(2, 6, 23, 0.24)';
+    ctx.fillRect(Config.WOODS_MAX_X - 38, 0, 38, flankH);
+  }
+
   // Stone approach trail from East Gate + open glade kiting stone ring landmark
-  ctx.fillStyle = 'rgba(56, 189, 248, 0.10)';
+  ctx.fillStyle = tier === 2 ? 'rgba(244, 63, 94, 0.12)' : 'rgba(56, 189, 248, 0.10)';
   ctx.fillRect(Config.WORLD_W, Config.EAST_GATE_Y - 38, 150, 76);
   ctx.save();
-  ctx.strokeStyle = 'rgba(45, 212, 191, 0.22)';
+  ctx.strokeStyle = tier === 2 ? 'rgba(251, 113, 133, 0.26)' : 'rgba(45, 212, 191, 0.22)';
   ctx.lineWidth = 2;
   ctx.beginPath();
   ctx.arc(Config.WORLD_W + 255, 560, 74, 0, TWO_PI);
@@ -170,25 +383,45 @@ function drawEastForestWing(ctx: CanvasRenderingContext2D, f: CameraFrustum): vo
   ctx.moveTo(z2X, 0);
   ctx.lineTo(z2X, flankH);
   ctx.stroke();
+
+  if (zone2Unlocked) {
+    ctx.strokeStyle = tier === 2 ? 'rgba(244, 63, 94, 0.52)' : 'rgba(192, 132, 252, 0.44)';
+    ctx.lineWidth = 1.6;
+    ctx.setLineDash(DASH_12_6);
+    ctx.beginPath();
+    ctx.moveTo(deepX, 0);
+    ctx.lineTo(deepX, flankH);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    drawBoundaryCairnsVertical(ctx, deepX, 0, flankH, tier);
+  }
   ctx.restore();
 
   ctx.font = 'bold 9px monospace';
   ctx.textAlign = 'left';
-  ctx.fillStyle = 'rgba(94, 234, 212, 0.62)';
+  ctx.fillStyle = tier === 2 ? 'rgba(253, 164, 175, 0.68)' : 'rgba(94, 234, 212, 0.62)';
   ctx.fillText('E · SUNKEN GLADE', Config.WORLD_W + 16, 24);
+  if (zone2Unlocked) {
+    ctx.fillStyle = tier === 2 ? 'rgba(244, 63, 94, 0.78)' : 'rgba(216, 180, 254, 0.72)';
+    ctx.fillText(
+      tier === 2 ? 'ZONE 2 · WARDEN LAIR (LV.30)' : 'ZONE 2 · EAST DEEP',
+      deepX + 12,
+      24,
+    );
+  }
 }
 
-function drawSouthernForestCliffs(ctx: CanvasRenderingContext2D, f: CameraFrustum): void {
+function drawSouthernForestCliffs(ctx: CanvasRenderingContext2D, f: CameraFrustum, tier: MapVisualTier): void {
   const ww = Config.WOODS_MAX_X - Config.WOODS_MIN_X;
   const flankH = Config.WOODS_FLANK_MAX_Y;
   const westW = -Config.WOODS_MIN_X;
   const eastW = Config.WOODS_MAX_X - Config.WORLD_W;
   if (!isRectInFrustum(Config.WOODS_MIN_X, flankH - 20, ww, 48, f)) return;
 
-  ctx.fillStyle = '#1f2937';
+  ctx.fillStyle = tier === 2 ? '#231521' : tier === 1 ? '#182030' : '#1f2937';
   ctx.fillRect(Config.WOODS_MIN_X, flankH, westW, 20);
   ctx.fillRect(Config.WORLD_W, flankH, eastW, 20);
-  ctx.strokeStyle = '#475569';
+  ctx.strokeStyle = tier === 2 ? '#9f1239' : tier === 1 ? '#64748b' : '#475569';
   ctx.lineWidth = 1.5;
   ctx.beginPath();
   ctx.moveTo(Config.WOODS_MIN_X, flankH);
@@ -198,41 +431,155 @@ function drawSouthernForestCliffs(ctx: CanvasRenderingContext2D, f: CameraFrustu
   ctx.stroke();
 }
 
+function drawCrackedStoneDetails(
+  ctx: CanvasRenderingContext2D,
+  tier: MapVisualTier,
+): void {
+  // Deterministic cracked stone tile seams & gothic fracture veins (baked once into offscreen cache)
+  const T = Config.TILE;
+  ctx.save();
+  ctx.strokeStyle = tier === 2 ? 'rgba(244, 63, 94, 0.11)' : 'rgba(148, 163, 184, 0.10)';
+  ctx.lineWidth = 1;
+  for (let r = 1; r < Config.ROWS - 1; r += 2) {
+    for (let c = 1; c < Config.COLS - 1; c += 2) {
+      const seed = (r * 37 + c * 17) % 11;
+      if (seed > 4) continue;
+      const x = c * T;
+      const y = r * T;
+      ctx.beginPath();
+      ctx.moveTo(x + 6, y + 8);
+      ctx.lineTo(x + 17, y + 16);
+      ctx.lineTo(x + 28, y + 11);
+      if (seed <= 2) {
+        ctx.moveTo(x + 17, y + 16);
+        ctx.lineTo(x + 22, y + 29);
+      }
+      ctx.stroke();
+    }
+  }
+  ctx.restore();
+}
+
+function drawAncientRunePerimeterTrim(ctx: CanvasRenderingContext2D): void {
+  // Map Visual Overhaul #2 (Account Lv.30): Blood-moon ancient rune trim along mansion outer frame & gates
+  ctx.save();
+  ctx.strokeStyle = 'rgba(225, 29, 72, 0.45)';
+  ctx.lineWidth = 2;
+  ctx.strokeRect(3, 3, Config.WORLD_W - 6, Config.WORLD_H - 6);
+
+  ctx.strokeStyle = 'rgba(251, 113, 133, 0.34)';
+  ctx.lineWidth = 1;
+  ctx.setLineDash([10, 14]);
+  ctx.strokeRect(10, 10, Config.WORLD_W - 20, Config.WORLD_H - 20);
+  ctx.setLineDash([]);
+
+  // Corner blood-moon rune medallions
+  const corners = [
+    [22, 22],
+    [Config.WORLD_W - 22, 22],
+    [22, Config.WORLD_H - 22],
+    [Config.WORLD_W - 22, Config.WORLD_H - 22],
+  ];
+  for (let i = 0; i < corners.length; i++) {
+    const [cx, cy] = corners[i];
+    ctx.strokeStyle = 'rgba(244, 63, 94, 0.58)';
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.arc(cx, cy, 10, 0, TWO_PI);
+    ctx.stroke();
+    ctx.fillStyle = 'rgba(251, 113, 133, 0.55)';
+    ctx.beginPath();
+    ctx.moveTo(cx, cy - 5);
+    ctx.lineTo(cx + 5, cy);
+    ctx.lineTo(cx, cy + 5);
+    ctx.lineTo(cx - 5, cy);
+    ctx.closePath();
+    ctx.fill();
+  }
+
+  // Ancient rune pillars flanking North, West, and East gates
+  const pillars: Array<[number, number]> = [
+    [Config.WOODS_GATE_X - Config.WOODS_GATE_HALF_W - 8, 8],
+    [Config.WOODS_GATE_X + Config.WOODS_GATE_HALF_W + 8, 8],
+    [8, Config.WEST_GATE_Y - Config.SIDE_GATE_HALF_H - 8],
+    [8, Config.WEST_GATE_Y + Config.SIDE_GATE_HALF_H + 8],
+    [Config.WORLD_W - 8, Config.EAST_GATE_Y - Config.SIDE_GATE_HALF_H - 8],
+    [Config.WORLD_W - 8, Config.EAST_GATE_Y + Config.SIDE_GATE_HALF_H + 8],
+  ];
+  ctx.fillStyle = 'rgba(244, 63, 94, 0.72)';
+  for (let i = 0; i < pillars.length; i++) {
+    const [px, py] = pillars[i];
+    ctx.beginPath();
+    ctx.arc(px, py, 4.2, 0, TWO_PI);
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
 function drawMansionInteriorAndWalls(
   ctx: CanvasRenderingContext2D,
   f: CameraFrustum,
   rooms: readonly Room[],
   navMap: readonly ArrayLike<number>[],
+  tier: MapVisualTier,
 ): void {
   if (!isRectInFrustum(0, 0, Config.WORLD_W, Config.WORLD_H, f)) return;
 
-  ctx.fillStyle = '#181c24';
+  ctx.fillStyle = tier === 2 ? '#16111a' : tier === 1 ? '#121826' : '#181c24';
   ctx.fillRect(0, 0, Config.WORLD_W, Config.WORLD_H);
+
+  const floorPalette =
+    tier === 2 ? ROOM_FLOOR_FILL_T2 : tier === 1 ? ROOM_FLOOR_FILL_T1 : ROOM_FLOOR_FILL_T0;
 
   // Subtle distinct floor tint per room so all 6 rooms read uniquely
   for (let i = 0; i < rooms.length; i++) {
     const rm = rooms[i];
     if (!isRectInFrustum(rm.x, rm.y, rm.w, rm.h, f)) continue;
-    ctx.fillStyle = ROOM_FLOOR_FILL[rm.floor] ?? '#1e2430';
+    ctx.fillStyle = floorPalette[rm.floor] ?? '#1e2430';
     ctx.fillRect(rm.x, rm.y, rm.w, rm.h);
   }
 
   // Highlight the Grand West-East Forest Corridor (rows 19..21)
-  ctx.fillStyle = 'rgba(34, 197, 94, 0.05)';
+  ctx.fillStyle =
+    tier === 2
+      ? 'rgba(225, 29, 72, 0.06)'
+      : tier === 1
+        ? 'rgba(56, 189, 248, 0.05)'
+        : 'rgba(34, 197, 94, 0.05)';
   ctx.fillRect(0, 19 * Config.TILE, Config.WORLD_W, 3 * Config.TILE);
+
+  // Overhaul #1 (Lv.15+) & #2 (Lv.30): Gothic cracked stone floor tiles
+  if (tier >= 1) {
+    drawCrackedStoneDetails(ctx, tier);
+  }
 
   const T = Config.TILE;
   const c0 = Math.max(0, Math.floor(f.minX / T));
   const c1 = Math.min(Config.COLS - 1, Math.floor(f.maxX / T));
   const r0 = Math.max(0, Math.floor(f.minY / T));
   const r1 = Math.min(Config.ROWS - 1, Math.floor(f.maxY / T));
-  ctx.fillStyle = '#334155';
+  ctx.fillStyle = tier === 2 ? '#2c1e2a' : tier === 1 ? '#263248' : '#334155';
+  const bevelCol = tier === 2 ? 'rgba(244, 63, 94, 0.24)' : tier === 1 ? 'rgba(148, 163, 184, 0.18)' : null;
   for (let r = r0; r <= r1; r++) {
     const row = navMap[r];
     if (!row) continue;
     for (let c = c0; c <= c1; c++) {
-      if (row[c] === 1) ctx.fillRect(c * T, r * T, T, T);
+      if (row[c] === 1) {
+        const tx = c * T;
+        const ty = r * T;
+        ctx.fillRect(tx, ty, T, T);
+        if (bevelCol) {
+          ctx.fillStyle = bevelCol;
+          ctx.fillRect(tx + 2, ty + 2, T - 4, 2);
+          ctx.fillStyle = tier === 2 ? '#2c1e2a' : '#263248';
+        }
+      }
     }
+  }
+
+  // Overhaul #2 (Lv.30): Ancient rune trim around mansion & gates
+  if (tier === 2) {
+    drawAncientRunePerimeterTrim(ctx);
   }
 }
 
@@ -243,9 +590,10 @@ function drawStaticGates(
   eastUnlocked: boolean,
   hellUnlocked: boolean,
   hb: HellGateRenderBounds,
+  tier: MapVisualTier,
 ): void {
   ctx.save();
-  ctx.strokeStyle = '#4ade80';
+  ctx.strokeStyle = tier === 2 ? '#fb7185' : '#4ade80';
   ctx.lineWidth = 2;
   ctx.setLineDash(DASH_6_6);
 
@@ -255,7 +603,7 @@ function drawStaticGates(
     ctx.moveTo(Config.WOODS_GATE_X - Config.WOODS_GATE_HALF_W, 0);
     ctx.lineTo(Config.WOODS_GATE_X + Config.WOODS_GATE_HALF_W, 0);
     ctx.stroke();
-    ctx.fillStyle = '#4ade80';
+    ctx.fillStyle = tier === 2 ? '#fda4af' : '#4ade80';
     ctx.font = 'bold 10px monospace';
     ctx.textAlign = 'center';
     ctx.fillText('▲ N · FOREST GATE', Config.WOODS_GATE_X, -9);
@@ -264,14 +612,14 @@ function drawStaticGates(
   // West Gate (Unlocks Lv.6)
   if (isRectInFrustum(-80, Config.WEST_GATE_Y - 85, 160, 170, f)) {
     if (westUnlocked) {
-      ctx.strokeStyle = '#fbbf24';
+      ctx.strokeStyle = tier === 2 ? '#fb7185' : '#fbbf24';
       ctx.lineWidth = 2;
       ctx.setLineDash(DASH_6_6);
       ctx.beginPath();
       ctx.moveTo(0, Config.WEST_GATE_Y - Config.SIDE_GATE_HALF_H);
       ctx.lineTo(0, Config.WEST_GATE_Y + Config.SIDE_GATE_HALF_H);
       ctx.stroke();
-      ctx.fillStyle = '#fbbf24';
+      ctx.fillStyle = tier === 2 ? '#fda4af' : '#fbbf24';
       ctx.font = 'bold 9px monospace';
       ctx.textAlign = 'right';
       ctx.fillText('◀ W · BRAMBLE', -8, Config.WEST_GATE_Y + 3);
@@ -300,14 +648,14 @@ function drawStaticGates(
   // East Gate (Unlocks Lv.10)
   if (isRectInFrustum(Config.WORLD_W - 80, Config.EAST_GATE_Y - 85, 160, 170, f)) {
     if (eastUnlocked) {
-      ctx.strokeStyle = '#5eead4';
+      ctx.strokeStyle = tier === 2 ? '#fb7185' : '#5eead4';
       ctx.lineWidth = 2;
       ctx.setLineDash(DASH_6_6);
       ctx.beginPath();
       ctx.moveTo(Config.WORLD_W, Config.EAST_GATE_Y - Config.SIDE_GATE_HALF_H);
       ctx.lineTo(Config.WORLD_W, Config.EAST_GATE_Y + Config.SIDE_GATE_HALF_H);
       ctx.stroke();
-      ctx.fillStyle = '#5eead4';
+      ctx.fillStyle = tier === 2 ? '#fda4af' : '#5eead4';
       ctx.font = 'bold 9px monospace';
       ctx.textAlign = 'left';
       ctx.fillText('E · GLADE ▶', Config.WORLD_W + 8, Config.EAST_GATE_Y + 3);
@@ -376,21 +724,24 @@ export function drawStaticWorldTerrainDirect(
   f: CameraFrustum,
   input: WorldTerrainRenderInput,
 ): void {
-  drawNorthForestWing(ctx, f);
-  drawWestForestWing(ctx, f);
-  drawEastForestWing(ctx, f);
-  drawSouthernForestCliffs(ctx, f);
-  drawMansionInteriorAndWalls(ctx, f, input.rooms, input.navMap);
+  const tier = getMapVisualTier(input.matchAccountLevel);
+  const zone2Unlocked = input.matchAccountLevel >= ZONE2_MIN_ACCOUNT_LEVEL;
+  drawNorthForestWing(ctx, f, tier, zone2Unlocked);
+  drawWestForestWing(ctx, f, tier, zone2Unlocked);
+  drawEastForestWing(ctx, f, tier, zone2Unlocked);
+  drawSouthernForestCliffs(ctx, f, tier);
+  drawMansionInteriorAndWalls(ctx, f, input.rooms, input.navMap, tier);
 
   const westUnlocked = input.matchAccountLevel >= 6;
   const eastUnlocked = input.matchAccountLevel >= 10;
   const hellUnlocked = input.matchAccountLevel >= 10;
-  drawStaticGates(ctx, f, westUnlocked, eastUnlocked, hellUnlocked, input.hellGate);
+  drawStaticGates(ctx, f, westUnlocked, eastUnlocked, hellUnlocked, input.hellGate, tier);
 }
 
 /**
  * Offscreen static world terrain cache for mobile Canvas 2D performance.
- * Bakes all static forest ground, rocky cliffs, mansion floors, corridors, tile walls,
+ * Bakes all static forest ground, Zone 2 Deep Forest outer ring, Map Visual Overhaul #1 (Lv.15+)
+ * and #2 (Lv.30) stone/rune details, rocky cliffs, mansion floors, corridors, tile walls,
  * and static gate states once into a GPU-safe (<=4096px per axis) offscreen canvas and
  * blits it with a single drawImage call per frame.
  */
@@ -409,6 +760,8 @@ export class WorldTerrainCache {
   private westUnlocked = false;
   private eastUnlocked = false;
   private hellUnlocked = false;
+  private zone2Unlocked = false;
+  private visualTier: MapVisualTier = 0;
   private gateX = 0;
   private gateY = 0;
   private gateHalfW = 0;
@@ -431,6 +784,8 @@ export class WorldTerrainCache {
     const westUnlocked = input.matchAccountLevel >= 6;
     const eastUnlocked = input.matchAccountLevel >= 10;
     const hellUnlocked = input.matchAccountLevel >= 10;
+    const zone2Unlocked = input.matchAccountLevel >= ZONE2_MIN_ACCOUNT_LEVEL;
+    const visualTier = getMapVisualTier(input.matchAccountLevel);
     const roomHash = computeRoomLayoutHash(input.rooms);
 
     if (
@@ -447,6 +802,8 @@ export class WorldTerrainCache {
       this.westUnlocked === westUnlocked &&
       this.eastUnlocked === eastUnlocked &&
       this.hellUnlocked === hellUnlocked &&
+      this.zone2Unlocked === zone2Unlocked &&
+      this.visualTier === visualTier &&
       this.gateX === input.hellGate.gateX &&
       this.gateY === input.hellGate.gateY &&
       this.gateHalfW === input.hellGate.gateHalfW &&
@@ -500,6 +857,8 @@ export class WorldTerrainCache {
     this.westUnlocked = westUnlocked;
     this.eastUnlocked = eastUnlocked;
     this.hellUnlocked = hellUnlocked;
+    this.zone2Unlocked = zone2Unlocked;
+    this.visualTier = visualTier;
     this.gateX = input.hellGate.gateX;
     this.gateY = input.hellGate.gateY;
     this.gateHalfW = input.hellGate.gateHalfW;

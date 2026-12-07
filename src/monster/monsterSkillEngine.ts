@@ -468,51 +468,8 @@ export class MonsterSkillEngine {
     }
 
     if (skillId === 'hellfire_emp') {
-      const disableSec = Number(def.params.turretDisableSec) || 4;
-      const dmgPct = (Number(def.params.nearestDoorMaxHpDmgPct) || 20) / 100;
-      const radius = Number(def.params.radiusPx) || 240;
-      const radiusSq = radius * radius;
-
-      this.cooldowns.hellfire_emp = def.cooldownSec;
-      monster.roarT = Math.max(monster.roarT, 0.4);
-
-      // 1. Disable turrets within radius for 4s
-      let turretsDisabled = 0;
-      for (let ri = 0; ri < rooms.length; ri++) {
-        const rm = rooms[ri];
-        for (let si = 0; si < rm.slots.length; si++) {
-          const sl = rm.slots[si];
-          const b = sl.building;
-          if (!b || b.kind !== 'turret') continue;
-          const dx = sl.x - monster.x;
-          const dy = sl.y - monster.y;
-          if (dx * dx + dy * dy <= radiusSq) {
-            b.stun = Math.max(b.stun, disableSec);
-            turretsDisabled++;
-            callbacks.spawnParticles(sl.x, sl.y, '#fb923c', 5, 72);
-          }
-        }
-      }
-
-      // 2. Blast nearest intact room door for 20% max HP
-      const nearestRoom = this.findNearestIntactDoorRoom(monster.x, monster.y, rooms);
-      if (nearestRoom) {
-        const blastDmg = Math.max(1, Math.round(nearestRoom.doorMaxHp * dmgPct));
-        callbacks.onDoorDamaged(nearestRoom, blastDmg, 'HELLFIRE EMP');
-      }
-
-      callbacks.playSound('breach', 0.9);
-      callbacks.addShake(9.5);
-      callbacks.addShockwave(monster.x, monster.y, radius, '#f97316');
-      callbacks.spawnParticles(monster.x, monster.y, '#f97316', 14, 130);
-      callbacks.spawnFloat(
-        monster.x,
-        monster.y - 38,
-        turretsDisabled > 0 ? `HELLFIRE EMP (${turretsDisabled} STUNNED)!` : 'HELLFIRE EMP!',
-        '#fb923c',
-      );
-      callbacks.onEventFeed?.(`${monster.name} unleashed HELLFIRE EMP!`, 'danger');
-      return { ok: true, skillId, cooldownSec: def.cooldownSec };
+      // Boss equipment power-disable skills (roar / EMP) are temporarily disabled
+      return { ok: false, reason: 'Equipment power-disable skill is temporarily disabled.' };
     }
 
     if (skillId === 'summon_demons') {

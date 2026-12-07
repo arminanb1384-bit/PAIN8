@@ -1,13 +1,13 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
-  IN_MATCH_BM_ITEMS,
+  BM_POCKET_ITEMS,
   IN_MATCH_BM_LEVELS,
-  getInMatchBlackMarketLevelDef,
-  getInMatchBlackMarketNextLevelDef,
+  getBmItemById,
   type BlackMarketCurrency,
   type InMatchBlackMarketItemId,
 } from '../game/blackMarket';
 import { Config } from '../game/config';
+import { queueTurretEvolutionForSlot } from '../game/roomDefenseSystem';
 import type {
   BlackMarketDrawerData,
   BuildingKind,
@@ -122,6 +122,9 @@ function areBlackMarketDataEqual(
     a.mimicCrateCost !== b.mimicCrateCost ||
     a.mimicCrateCd !== b.mimicCrateCd ||
     a.mimicCrateActive !== b.mimicCrateActive ||
+    a.unlockCost !== b.unlockCost ||
+    (a.pocketItems?.[0] ?? null) !== (b.pocketItems?.[0] ?? null) ||
+    (a.pocketItems?.[1] ?? null) !== (b.pocketItems?.[1] ?? null) ||
     a.rivals.length !== b.rivals.length ||
     a.tools.length !== b.tools.length ||
     a.structures.length !== b.structures.length
@@ -210,15 +213,7 @@ function BottomContextDrawerInner({
   drawer,
   drawerKey,
   canBuildBlackMarketLv1,
-  survDoorMaxed,
-  survBedMaxed,
-  bmLevel,
-  bmEmeraldsExchanged,
-  bmPayCurrency,
-  onChangeBmPayCurrency,
   onBlackMarketUpgrade,
-  onBlackMarketExchangeEmerald,
-  onBlackMarketBuyItem,
   onDispatch,
   onCloseDrawer,
   onPreviewBuildKind,
@@ -384,6 +379,55 @@ function BottomContextDrawerInner({
             })}
           </div>
         </div>
+      ) : drawer.items.some((item) => item.id === 'unlock-black-market') ? (
+        (() => {
+          const unlockItem = drawer.items.find((item) => item.id === 'unlock-black-market')!;
+          return (
+            <div data-testid="unlock-black-market-panel" className="flex flex-col gap-2">
+              <div className="px-2.5 py-2 rounded-lg bg-[#08151d] border border-emerald-500/40 flex items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="text-[11px] font-extrabold text-white">
+                    {unlockItem.title}
+                  </div>
+                  <div className="text-[9.5px] text-slate-300 leading-snug">
+                    {unlockItem.subtitle}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  tabIndex={-1}
+                  data-testid="drawer-action-unlock-black-market"
+                  disabled={!unlockItem.enabled || !unlockItem.command}
+                  onPointerDown={(e) => e.stopPropagation()}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    e.preventDefault();
+                    if (isDrawerGuarded() || !unlockItem.enabled || !unlockItem.command) return;
+                    onDispatch(unlockItem.command);
+                    e.currentTarget.blur();
+                  }}
+                  className={`shrink-0 min-h-[42px] px-3 py-1.5 rounded-lg text-[11px] font-extrabold font-mono-num whitespace-nowrap transition-transform active:scale-95 ${
+                    unlockItem.enabled
+                      ? 'bg-emerald-500 hover:bg-emerald-400 text-slate-950 cursor-pointer'
+                      : 'bg-slate-800 text-slate-500 cursor-not-allowed'
+                  }`}
+                >
+                  UNLOCK · {unlockItem.costLabel}
+                </button>
+              </div>
+              <div className="grid grid-cols-3 gap-1 text-[8.5px] text-slate-300">
+                {BM_POCKET_ITEMS.map((item) => (
+                  <div
+                    key={item.id}
+                    className="rounded border border-white/10 bg-[#090f1d] px-1.5 py-1 truncate"
+                  >
+                    <span className="font-bold text-slate-200">{item.name}</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          );
+        })()
       ) : drawer.items.some((item) => item.id === 'repair-black-market') ? (
         (() => {
           const lv1Def = IN_MATCH_BM_LEVELS[0];
@@ -393,7 +437,7 @@ function BottomContextDrawerInner({
               <div className="px-2.5 py-2 rounded-lg bg-[#08151d] border border-emerald-500/35 flex items-center justify-between gap-2">
                 <div className="min-w-0">
                   <div className="text-[11px] font-extrabold text-white">
-                    Build Black Market Lv.1
+                    Unlock Black Market
                   </div>
                   <div className="text-[9.5px] text-slate-300 leading-snug">
                     {lv1Def.unlockSummary}
@@ -418,23 +462,8 @@ function BottomContextDrawerInner({
                       : 'bg-slate-800 text-slate-500 cursor-not-allowed'
                   }`}
                 >
-                  BUILD · ${lv1Def.upgradeCost}
+                  UNLOCK · ${lv1Def.upgradeCost}
                 </button>
-              </div>
-
-              <div className="grid grid-cols-4 gap-1 text-center text-[9px] font-mono-num text-slate-400">
-                {IN_MATCH_BM_LEVELS.map((tier) => (
-                  <div
-                    key={tier.level}
-                    className="rounded border border-white/10 bg-[#090f1d] px-1 py-1"
-                  >
-                    <div className="font-extrabold text-slate-200">LV.{tier.level}</div>
-                    <div>${tier.upgradeCost}</div>
-                    <div className="text-emerald-300">
-                      {tier.emeraldCap}E@${tier.emeraldRate}
-                    </div>
-                  </div>
-                ))}
               </div>
             </div>
           );
@@ -442,15 +471,10 @@ function BottomContextDrawerInner({
       ) : drawer.layout === 'blackMarket' && drawer.blackMarket ? (
         (() => {
           const bm = drawer.blackMarket;
-          const currentLevel = Math.max(1, Math.min(4, bmLevel || 1));
-          const levelDef = getInMatchBlackMarketLevelDef(currentLevel);
-          const nextLevelDef = getInMatchBlackMarketNextLevelDef(currentLevel);
-          const canUpgradeMarket = Boolean(
-            nextLevelDef && bm.cash >= nextLevelDef.upgradeCost,
-          );
-          const exchanged = bmEmeraldsExchanged;
-          const remainingCap = Math.max(0, levelDef.emeraldCap - exchanged);
-          const canExchange = remainingCap > 0 && bm.emeralds >= 1;
+          const pocketSlots = bm.pocketItems ?? [null, null];
+          const catalog = bm.pocketCatalog && bm.pocketCatalog.length > 0 ? bm.pocketCatalog : BM_POCKET_ITEMS;
+          const hasFreePocket = pocketSlots[0] === null || pocketSlots[1] === null;
+          const canSellEmerald = bm.emeralds >= 1;
 
           const canUseBait =
             bm.baitCd <= 0 && bm.cash >= bm.baitCost && bm.rivals.length > 0;
@@ -471,297 +495,179 @@ function BottomContextDrawerInner({
               bm.sabotageUnlocked &&
               bm.powerCutCd <= 0 &&
               bm.rivals.length > 0);
+          const hasSabotageSection = bm.rivals.length > 0 || bm.sabotageUnlocked;
 
           return (
             <div
               data-testid="black-market-panel"
-              className="flex flex-col gap-2 max-h-[54vh] overflow-y-auto pr-0.5"
+              className="flex flex-col gap-1.5 max-h-[46vh] overflow-y-auto pr-0.5"
             >
-              {/* Level Progression Header + Upgrade Button */}
-              <div className="flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg bg-[#091222] border border-white/12">
-                <div className="min-w-0 flex-1">
-                  <div className="flex items-center gap-1.5">
-                    <span className="text-[11px] font-extrabold text-white whitespace-nowrap">
-                      Market LV.{currentLevel}/4
-                    </span>
-                    <div className="flex items-center gap-0.5" aria-hidden="true">
-                      {[1, 2, 3, 4].map((pip) => (
-                        <span
-                          key={pip}
-                          className={`w-3 h-1.5 rounded-xs ${
-                            pip <= currentLevel ? 'bg-emerald-400' : 'bg-slate-700'
-                          }`}
-                        />
-                      ))}
-                    </div>
-                  </div>
-                  <div className="text-[9.5px] text-slate-400 truncate mt-0.5">
-                    {nextLevelDef
-                      ? `Next Lv.${nextLevelDef.level}: ${nextLevelDef.unlockSummary}`
-                      : 'Max Tier Unlocked · Top-tier room defenses'}
-                  </div>
-                </div>
-
-                {nextLevelDef ? (
+              {/* Sub-Tab Switcher (only if Sabotage is relevant) */}
+              {hasSabotageSection && (
+                <div className="grid grid-cols-2 gap-1 p-0.5 rounded-lg bg-[#080d18] border border-white/10">
                   <button
                     type="button"
                     tabIndex={-1}
-                    data-testid="bm-upgrade-level-btn"
-                    disabled={!canUpgradeMarket}
+                    data-testid="bm-tab-market"
                     onPointerDown={(e) => e.stopPropagation()}
                     onClick={(e) => {
                       e.stopPropagation();
-                      e.preventDefault();
-                      if (isDrawerGuarded() || !canUpgradeMarket) return;
-                      onBlackMarketUpgrade();
+                      setBmDrawerTab('market');
                       e.currentTarget.blur();
                     }}
-                    className={`shrink-0 min-h-[36px] px-2.5 py-1 rounded-lg text-[10px] font-extrabold font-mono-num whitespace-nowrap transition-transform active:scale-95 ${
-                      canUpgradeMarket
-                        ? 'bg-amber-500 hover:bg-amber-400 text-slate-950 cursor-pointer'
-                        : 'bg-slate-800 text-slate-500 cursor-not-allowed'
+                    className={`min-h-[30px] py-1 px-2 rounded-md text-[10px] font-extrabold tracking-wide whitespace-nowrap cursor-pointer ${
+                      bmDrawerTab === 'market'
+                        ? 'bg-emerald-600 text-white'
+                        : 'text-slate-400 hover:text-slate-200'
                     }`}
                   >
-                    LV.{nextLevelDef.level} · ${nextLevelDef.upgradeCost}
+                    CONTRABAND (6)
                   </button>
-                ) : (
-                  <span className="shrink-0 text-[10px] font-extrabold text-emerald-300 whitespace-nowrap">
-                    MAX LV.4
-                  </span>
-                )}
-              </div>
+                  <button
+                    type="button"
+                    tabIndex={-1}
+                    data-testid="bm-tab-sabotage"
+                    onPointerDown={(e) => e.stopPropagation()}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setBmDrawerTab('sabotage');
+                      e.currentTarget.blur();
+                    }}
+                    className={`min-h-[30px] py-1 px-2 rounded-md text-[10px] font-extrabold tracking-wide whitespace-nowrap cursor-pointer ${
+                      bmDrawerTab === 'sabotage'
+                        ? 'bg-rose-600 text-white'
+                        : 'text-slate-400 hover:text-slate-200'
+                    }`}
+                  >
+                    SABOTAGE
+                  </button>
+                </div>
+              )}
 
-              {/* Sub-Tab Switcher: MARKET | SABOTAGE */}
-              <div className="grid grid-cols-2 gap-1 p-0.5 rounded-lg bg-[#080d18] border border-white/10">
-                <button
-                  type="button"
-                  tabIndex={-1}
-                  data-testid="bm-tab-market"
-                  onPointerDown={(e) => e.stopPropagation()}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    setBmDrawerTab('market');
-                    e.currentTarget.blur();
-                  }}
-                  className={`min-h-[32px] py-1 px-2 rounded-md text-[10.5px] font-extrabold tracking-wide whitespace-nowrap cursor-pointer ${
-                    bmDrawerTab === 'market'
-                      ? 'bg-emerald-600 text-white'
-                      : 'text-slate-400 hover:text-slate-200'
-                  }`}
-                >
-                  EXCHANGE &amp; SHOP
-                </button>
-                <button
-                  type="button"
-                  tabIndex={-1}
-                  data-testid="bm-tab-sabotage"
-                  onPointerDown={(e) => e.stopPropagation()}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    setBmDrawerTab('sabotage');
-                    e.currentTarget.blur();
-                  }}
-                  className={`min-h-[32px] py-1 px-2 rounded-md text-[10.5px] font-extrabold tracking-wide whitespace-nowrap cursor-pointer ${
-                    bmDrawerTab === 'sabotage'
-                      ? 'bg-rose-600 text-white'
-                      : 'text-slate-400 hover:text-slate-200'
-                  }`}
-                >
-                  SABOTAGE TOOLS
-                </button>
-              </div>
+              {bmDrawerTab === 'market' || !hasSabotageSection ? (
+                <div className="flex flex-col gap-1.5">
+                  {/* Active 2-Slot Pocket Strip */}
+                  <div className="grid grid-cols-2 gap-1.5">
+                    {([0, 1] as const).map((slotIdx) => {
+                      const heldId = pocketSlots[slotIdx];
+                      const heldDef = heldId ? getBmItemById(heldId) : undefined;
+                      return (
+                        <button
+                          key={slotIdx}
+                          type="button"
+                          tabIndex={-1}
+                          data-testid={`drawer-pocket-slot-${slotIdx}`}
+                          disabled={!heldId}
+                          onPointerDown={(e) => e.stopPropagation()}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            e.preventDefault();
+                            if (isDrawerGuarded() || !heldId) return;
+                            onDispatch({ type: 'usePocketItem', slot: slotIdx });
+                            e.currentTarget.blur();
+                          }}
+                          style={heldDef ? { borderColor: `${heldDef.accent}77` } : undefined}
+                          className={`flex items-center justify-between gap-1.5 px-2 py-1.5 rounded-lg border text-left min-h-[36px] transition-transform ${
+                            heldDef
+                              ? 'bg-[#0a1424] text-white cursor-pointer active:scale-96'
+                              : 'bg-[#080d17] border-dashed border-white/12 text-slate-500 cursor-default'
+                          }`}
+                        >
+                          <span className="text-[9.5px] font-extrabold truncate">
+                            P{slotIdx + 1}: {heldDef ? heldDef.name : 'Empty'}
+                          </span>
+                          {heldDef && (
+                            <span
+                              style={{ color: heldDef.accent }}
+                              className="text-[8.5px] font-black whitespace-nowrap shrink-0"
+                            >
+                              USE
+                            </span>
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
 
-              {bmDrawerTab === 'market' ? (
-                <div className="flex flex-col gap-2">
-                  {/* Emerald Exchange Row (Tier Capped) */}
+                  {/* 6 Final Black Market Tactical Pocket Items (Compact 2-Column Grid) */}
+                  <div className="grid grid-cols-2 gap-1.5">
+                    {catalog.map((item) => {
+                      const canAfford = bm.cash >= item.cashCost && bm.emeralds >= item.emeraldCost;
+                      const canBuy = canAfford && hasFreePocket;
+                      const costText =
+                        item.emeraldCost > 0
+                          ? `$${item.cashCost} + ${item.emeraldCost}E`
+                          : `$${item.cashCost}`;
+                      return (
+                        <button
+                          key={item.id}
+                          type="button"
+                          tabIndex={-1}
+                          data-testid={`bm-buy-item-${item.id}`}
+                          disabled={!canBuy}
+                          onPointerDown={(e) => e.stopPropagation()}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            e.preventDefault();
+                            if (isDrawerGuarded() || !canBuy) return;
+                            onDispatch({ type: 'buyBmItem', itemId: item.id });
+                            e.currentTarget.blur();
+                          }}
+                          style={{
+                            borderColor: canBuy ? `${item.accent}77` : 'rgba(255,255,255,0.09)',
+                          }}
+                          className={`flex flex-col justify-between gap-0.5 text-left px-2 py-1.5 rounded-lg border min-h-[54px] transition-transform ${
+                            canBuy
+                              ? 'bg-[#0b1526] text-white cursor-pointer active:scale-95 hover:bg-[#101e36]'
+                              : 'bg-[#080d17]/80 text-slate-400 opacity-55 cursor-not-allowed'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-1 w-full">
+                            <span className="text-[10px] font-extrabold text-slate-100 truncate">
+                              {item.name}
+                            </span>
+                            <span
+                              style={{ color: canAfford ? item.accent : '#94a3b8' }}
+                              className="text-[9.5px] font-black font-mono-num shrink-0 whitespace-nowrap"
+                            >
+                              {costText}
+                            </span>
+                          </div>
+                          <span className="text-[8.5px] text-slate-400 leading-tight line-clamp-2">
+                            {hasFreePocket ? item.desc : 'Pockets full (2/2)'}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {/* Quick Sell 1 Emerald Row */}
                   <button
                     type="button"
                     tabIndex={-1}
                     data-testid="drawer-action-sell-emerald"
-                    disabled={!canExchange}
+                    disabled={!canSellEmerald}
                     onPointerDown={(e) => e.stopPropagation()}
                     onClick={(e) => {
                       e.stopPropagation();
                       e.preventDefault();
-                      if (isDrawerGuarded() || !canExchange) return;
-                      onBlackMarketExchangeEmerald();
+                      if (isDrawerGuarded() || !canSellEmerald) return;
+                      onDispatch({ type: 'blackMarketTrade', action: 'sellEmerald' });
                       e.currentTarget.blur();
                     }}
-                    className={`flex items-center justify-between gap-2 text-left px-2.5 py-2 rounded-lg border transition-transform min-h-[44px] ${
-                      canExchange
+                    className={`flex items-center justify-between gap-2 text-left px-2.5 py-1.5 rounded-lg border transition-transform min-h-[38px] ${
+                      canSellEmerald
                         ? 'bg-[#07221b]/95 border-emerald-400/60 text-emerald-50 cursor-pointer active:scale-95 hover:border-emerald-300'
-                        : 'bg-slate-900/70 border-white/10 text-slate-400 opacity-60 cursor-not-allowed'
+                        : 'bg-slate-900/70 border-white/10 text-slate-400 opacity-55 cursor-not-allowed'
                     }`}
                   >
-                    <div className="min-w-0">
-                      <div className="text-[11px] font-extrabold leading-tight">
-                        Exchange 1 Emerald → +${levelDef.emeraldRate}
-                      </div>
-                      <div className="text-[9.5px] text-emerald-200/80 font-mono-num">
-                        Match Cap: {exchanged}/{levelDef.emeraldCap} used · Inventory:{' '}
-                        {bm.emeralds}E
-                      </div>
-                    </div>
-                    <span className="text-[10.5px] font-black font-mono-num text-emerald-300 shrink-0 whitespace-nowrap">
-                      {remainingCap <= 0
-                        ? 'CAP FULL'
-                        : bm.emeralds < 1
-                          ? 'NEED 1E'
-                          : `+$${levelDef.emeraldRate}`}
+                    <span className="text-[10px] font-extrabold truncate">
+                      Sell 1 Emerald → +${bm.sellCash} Cash
+                    </span>
+                    <span className="text-[10px] font-black font-mono-num text-emerald-300 shrink-0 whitespace-nowrap">
+                      {canSellEmerald ? `+$${bm.sellCash}` : '0E'}
                     </span>
                   </button>
-
-                  {/* Dual-Currency Selector Toggle */}
-                  <div className="flex items-center justify-between gap-2 px-0.5">
-                    <span className="text-[10px] font-bold text-slate-300">
-                      Black Market Gear (Dual-Currency)
-                    </span>
-                    <div
-                      className="inline-flex items-center rounded-md bg-[#080d18] border border-white/12 p-0.5"
-                      role="group"
-                      aria-label="Purchase Currency"
-                    >
-                      <button
-                        type="button"
-                        tabIndex={-1}
-                        data-testid="bm-currency-cash"
-                        onPointerDown={(e) => e.stopPropagation()}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          onChangeBmPayCurrency('cash');
-                          e.currentTarget.blur();
-                        }}
-                        className={`px-2 py-0.5 rounded text-[9.5px] font-extrabold whitespace-nowrap cursor-pointer ${
-                          bmPayCurrency === 'cash'
-                            ? 'bg-sky-600 text-white'
-                            : 'text-slate-400 hover:text-slate-200'
-                        }`}
-                      >
-                        CASH $
-                      </button>
-                      <button
-                        type="button"
-                        tabIndex={-1}
-                        data-testid="bm-currency-emerald"
-                        onPointerDown={(e) => e.stopPropagation()}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          onChangeBmPayCurrency('emerald');
-                          e.currentTarget.blur();
-                        }}
-                        className={`px-2 py-0.5 rounded text-[9.5px] font-extrabold whitespace-nowrap cursor-pointer ${
-                          bmPayCurrency === 'emerald'
-                            ? 'bg-emerald-600 text-white'
-                            : 'text-slate-400 hover:text-slate-200'
-                        }`}
-                      >
-                        EMERALDS
-                      </button>
-                    </div>
-                  </div>
-
-                  {/* Tiered Black Market Items with Dual-Currency Buttons */}
-                  <div className="flex flex-col gap-1.5">
-                    {IN_MATCH_BM_ITEMS.map((item) => {
-                      const unlocked = currentLevel >= item.minLevel;
-                      const isDoorMax = item.id === 'bm_door_boost' && survDoorMaxed;
-                      const isBedMax = item.id === 'bm_bed_boost' && survBedMaxed;
-                      const maxed = isDoorMax || isBedMax;
-                      const canCash = unlocked && !maxed && bm.cash >= item.cashCost;
-                      const canEmerald =
-                        unlocked && !maxed && bm.emeralds >= item.emeraldCost;
-
-                      return (
-                        <div
-                          key={item.id}
-                          style={{
-                            borderColor: unlocked
-                              ? `${item.accent}44`
-                              : 'rgba(255,255,255,0.08)',
-                          }}
-                          className={`flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg border ${
-                            unlocked ? 'bg-[#0b1323]' : 'bg-[#080d17] opacity-65'
-                          }`}
-                        >
-                          <div className="min-w-0 flex-1">
-                            <div className="flex items-center gap-1.5">
-                              <span
-                                style={{ color: unlocked ? item.accent : '#64748b' }}
-                                className="text-[9px] font-extrabold whitespace-nowrap"
-                              >
-                                LV.{item.minLevel}
-                              </span>
-                              <span className="text-[11px] font-extrabold text-white truncate">
-                                {item.name}
-                              </span>
-                            </div>
-                            <div className="text-[9.5px] text-slate-400 leading-tight truncate">
-                              {item.desc}
-                            </div>
-                          </div>
-
-                          {!unlocked ? (
-                            <span className="shrink-0 text-[9.5px] font-extrabold text-slate-500 whitespace-nowrap">
-                              REQ LV.{item.minLevel}
-                            </span>
-                          ) : maxed ? (
-                            <span className="shrink-0 text-[9.5px] font-extrabold text-emerald-400 whitespace-nowrap">
-                              MAX
-                            </span>
-                          ) : (
-                            <div className="flex items-center gap-1 shrink-0">
-                              <button
-                                type="button"
-                                tabIndex={-1}
-                                data-testid={`bm-buy-${item.id}-cash`}
-                                disabled={!canCash}
-                                onPointerDown={(e) => e.stopPropagation()}
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  e.preventDefault();
-                                  if (isDrawerGuarded() || !canCash) return;
-                                  onBlackMarketBuyItem(item.id, 'cash');
-                                  e.currentTarget.blur();
-                                }}
-                                className={`min-h-[34px] px-2 py-1 rounded-md text-[10px] font-extrabold font-mono-num whitespace-nowrap transition-transform active:scale-95 ${
-                                  canCash
-                                    ? bmPayCurrency === 'cash'
-                                      ? 'bg-sky-500 hover:bg-sky-400 text-slate-950 cursor-pointer ring-1 ring-sky-200/70'
-                                      : 'bg-slate-800 hover:bg-slate-700 text-sky-200 border border-sky-400/40 cursor-pointer'
-                                    : 'bg-slate-900 text-slate-600 cursor-not-allowed'
-                                }`}
-                              >
-                                ${item.cashCost}
-                              </button>
-                              <button
-                                type="button"
-                                tabIndex={-1}
-                                data-testid={`bm-buy-${item.id}-emerald`}
-                                disabled={!canEmerald}
-                                onPointerDown={(e) => e.stopPropagation()}
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  e.preventDefault();
-                                  if (isDrawerGuarded() || !canEmerald) return;
-                                  onBlackMarketBuyItem(item.id, 'emerald');
-                                  e.currentTarget.blur();
-                                }}
-                                className={`min-h-[34px] px-2 py-1 rounded-md text-[10px] font-extrabold font-mono-num whitespace-nowrap transition-transform active:scale-95 ${
-                                  canEmerald
-                                    ? bmPayCurrency === 'emerald'
-                                      ? 'bg-emerald-500 hover:bg-emerald-400 text-slate-950 cursor-pointer ring-1 ring-emerald-200/70'
-                                      : 'bg-slate-800 hover:bg-slate-700 text-emerald-300 border border-emerald-400/40 cursor-pointer'
-                                    : 'bg-slate-900 text-slate-600 cursor-not-allowed'
-                                }`}
-                              >
-                                {item.emeraldCost}E
-                              </button>
-                            </div>
-                          )}
-                        </div>
-                      );
-                    })}
-                  </div>
                 </div>
               ) : (
                 <div className="flex flex-col gap-1.5">
@@ -1034,6 +940,8 @@ function BottomContextDrawerInner({
           {drawer.items.map((item) => {
             const isSell = item.tone === 'sell';
             const isEmerald = item.tone === 'emerald';
+            const isShock = item.tone === 'shock';
+            const isExecutioner = item.tone === 'executioner';
             const canTap = Boolean(item.command && (item.enabled || item.allowInsufficientTap));
             return (
               <button
@@ -1048,23 +956,55 @@ function BottomContextDrawerInner({
                   e.preventDefault();
                   if (isDrawerGuarded()) return;
                   if (item.command && (item.enabled || item.allowInsufficientTap)) {
+                    if (
+                      item.enabled &&
+                      item.command.type === 'buyOrUpgrade' &&
+                      item.command.target === 'upgradeSlot' &&
+                      item.command.turretEvo
+                    ) {
+                      queueTurretEvolutionForSlot(item.command.slotIdx, item.command.turretEvo);
+                    }
                     onDispatch(item.command);
                   }
                   e.currentTarget.blur();
                 }}
                 className={`flex flex-col gap-0.5 text-left px-2.5 py-2 rounded-lg border transition-transform ${
+                  isSell && drawer.items.length === 3 ? 'col-span-2' : ''
+                } ${
                   item.enabled && item.command
                     ? isSell
                       ? 'bg-rose-950/65 border-rose-500/45 text-rose-100 cursor-pointer active:scale-95 hover:border-rose-400'
-                      : isEmerald
-                        ? 'bg-[#07221b]/95 border-emerald-400/70 text-emerald-50 cursor-pointer active:scale-95 hover:border-emerald-300 shadow-[0_0_16px_rgba(16,185,129,0.2)]'
-                        : 'bg-slate-800/95 border-white/14 text-white cursor-pointer active:scale-95 hover:border-sky-400/50'
+                      : isShock
+                        ? 'bg-[#190d2e]/95 border-violet-400/75 text-violet-50 cursor-pointer active:scale-95 hover:border-violet-300 shadow-[0_0_16px_rgba(168,85,247,0.22)]'
+                        : isExecutioner
+                          ? 'bg-[#2b0915]/95 border-rose-400/75 text-rose-50 cursor-pointer active:scale-95 hover:border-rose-300 shadow-[0_0_16px_rgba(244,63,94,0.22)]'
+                          : isEmerald
+                            ? 'bg-[#07221b]/95 border-emerald-400/70 text-emerald-50 cursor-pointer active:scale-95 hover:border-emerald-300 shadow-[0_0_16px_rgba(16,185,129,0.2)]'
+                            : 'bg-slate-800/95 border-white/14 text-white cursor-pointer active:scale-95 hover:border-sky-400/50'
                     : item.allowInsufficientTap && item.command
-                      ? 'bg-[#0c1d1a]/88 border-amber-400/45 text-slate-200 cursor-pointer active:scale-97 hover:border-amber-300/70'
+                      ? isShock
+                        ? 'bg-[#130b22]/88 border-violet-400/40 text-slate-200 cursor-pointer active:scale-97 hover:border-violet-300/65'
+                        : isExecutioner
+                          ? 'bg-[#210913]/88 border-rose-400/40 text-slate-200 cursor-pointer active:scale-97 hover:border-rose-300/65'
+                          : 'bg-[#0c1d1a]/88 border-amber-400/45 text-slate-200 cursor-pointer active:scale-97 hover:border-amber-300/70'
                       : 'bg-slate-900/70 border-white/8 text-slate-400 opacity-50 cursor-not-allowed'
                 }`}
               >
-                <span className="text-[11.5px] font-extrabold leading-tight">{item.title}</span>
+                <div className="flex items-center justify-between gap-1 w-full">
+                  <span className="text-[11.5px] font-extrabold leading-tight truncate">
+                    {item.title}
+                  </span>
+                  {isShock && (
+                    <span className="text-[8px] font-black px-1 py-0.5 rounded bg-violet-500/25 text-violet-200 border border-violet-400/40 shrink-0">
+                      CONTROL
+                    </span>
+                  )}
+                  {isExecutioner && (
+                    <span className="text-[8px] font-black px-1 py-0.5 rounded bg-rose-500/25 text-rose-200 border border-rose-400/40 shrink-0">
+                      HUNTER
+                    </span>
+                  )}
+                </div>
                 <span className="text-[9.5px] text-slate-400 leading-tight">
                   {item.subtitle}
                 </span>
@@ -1074,7 +1014,11 @@ function BottomContextDrawerInner({
                       ? 'text-amber-300'
                       : !item.enabled && item.allowInsufficientTap
                         ? 'text-amber-300'
-                        : 'text-emerald-400'
+                        : isShock
+                          ? 'text-violet-300'
+                          : isExecutioner
+                            ? 'text-rose-300'
+                            : 'text-emerald-400'
                   }`}
                 >
                   {item.costLabel}

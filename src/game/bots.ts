@@ -96,7 +96,9 @@ interface BotExtendedWorldView extends WorldView {
 const TWO_PI = Math.PI * 2;
 const HELL_ZONE_HEAL_X = 360;
 const HELL_ZONE_HEAL_Y = 1415;
-const MONSTER_HELL_RETREAT_MAX_TOTAL_SEC = 14.0;
+const MONSTER_LAST_STAND_HP_PCT = 0.30;
+const MONSTER_CRIPPLED_CRAWL_HP_PCT = 0.08;
+const MONSTER_HELL_RETREAT_MAX_TOTAL_SEC = 30.0;
 const MONSTER_HELL_RETREAT_MAX_STAY_SEC = 9.5;
 
 function wrapAngle(a: number): number {
@@ -1654,10 +1656,12 @@ export class BotController implements IActorController {
     };
 
     // =========================================================================
-    // 1. STRICT HELL ZONE RETREAT RULE (Only when genuinely wounded <30% HP!)
-    //    Never retreats on light chip damage. Brief & hard-capped so it cannot stall.
-    //    When Hell Zone is locked (Account Lv < 10), falls back safely to the Mansion's
-    //    Center Summoning Circle instead of walking into the locked Hell Gate.
+    // 1. STRICT CRIPPLED CRAWL RETREAT RULE (ONLY below 8% HP!)
+    //    - Below 30% HP and >= 8% HP: LAST STAND — Boss does NOT flee or retreat;
+    //      it stays enraged and aggressively batters the player's door!
+    //    - Below 8% HP: CRIPPLED CRAWL — Boss retreats toward the bottom Hell Zone
+    //      (or Center Summoning Circle if Hell Zone is locked below Lv.10) at ~35%
+    //      turtle speed, leaving a glowing blood trail for a real chase-vs-safety choice.
     // =========================================================================
     const accLv = world.matchAccountLevel ?? this.nav.getAccountLevel();
     const hellUnlocked = accLv >= 10;
@@ -1692,12 +1696,16 @@ export class BotController implements IActorController {
       ? world.hellZone.canMonsterHealInHellZone()
       : (m.hellHealCooldownT ?? 0) <= 0;
     const hpRatio = m.maxHp > 0 ? m.hp / m.maxHp : 1;
+    const isLastStand =
+      world.phase === 'NIGHT' &&
+      !this.monsterRetreat &&
+      hpRatio < MONSTER_LAST_STAND_HP_PCT &&
+      hpRatio >= MONSTER_CRIPPLED_CRAWL_HP_PCT;
 
     if (
       world.phase === 'NIGHT' &&
       !this.monsterRetreat &&
-      hpRatio < Config.MONSTER_RETREAT_HP_PCT &&
-      hellCanHeal
+      hpRatio < MONSTER_CRIPPLED_CRAWL_HP_PCT
     ) {
       this.monsterRetreat = true;
       this.monsterHellRetreatElapsedT = 0;
@@ -1716,9 +1724,10 @@ export class BotController implements IActorController {
       if (inRetreatShelter) {
         this.monsterHellStayT += dt;
       }
-      // Strictly capped exit: leave as soon as heal finishes/locks, HP >= 80%, stay cap, or trip cap hits
+      // Exit crawl once healed >= 80%, shelter stay cap elapsed, or max crawl budget hits
+      const shelterDoneWithoutHeal = !hellCanHeal && inRetreatShelter && this.monsterHellStayT >= 3.0;
       if (
-        !hellCanHeal ||
+        shelterDoneWithoutHeal ||
         hpRatio >= 0.80 ||
         this.monsterHellStayT >= MONSTER_HELL_RETREAT_MAX_STAY_SEC ||
         this.monsterHellRetreatElapsedT >= MONSTER_HELL_RETREAT_MAX_TOTAL_SEC
@@ -2133,8 +2142,34 @@ export class BotController implements IActorController {
       }
     }
 
+    // Last Stand (<30% HP, >=8% HP): stay enraged, clear anti-camp/patrol pauses, and lock onto Player's door!
+    if (isLastStand) {
+      this.monsterPlayerTargetCooldownT = 0;
+      this.monsterAvoidT = 0;
+      this.monsterAvoidRoomId = null;
+      this.monsterPatrolLegT = 0;
+      this.monsterRoamPauseT = 0;
+      let playerRoomForLastStand: Room | null = null;
+      for (let i = 0; i < world.rooms.length; i++) {
+        const r = world.rooms[i];
+        if (!validRoom(r.id)) continue;
+        const owner = getRoomOwner(r);
+        if (owner?.isPlayer) {
+          playerRoomForLastStand = r;
+          break;
+        }
+      }
+      if (playerRoomForLastStand && this.monsterRoomId !== playerRoomForLastStand.id) {
+        this.monsterRoomId = playerRoomForLastStand.id;
+        this.monsterPressuredPlayerRoom = true;
+        this.monsterEngagedHp = m.hp;
+        this.monsterDoorSiegeT = 0;
+        this.monsterPath = [];
+      }
+    }
+
     // Director-biased patrol leg across Player's half / nearby corridors & forest wings
-    if (!directive.aiDetourActive && (this.monsterPatrolLegT > 0 || this.monsterRoamPauseT > 0)) {
+    if (!isLastStand && !directive.aiDetourActive && (this.monsterPatrolLegT > 0 || this.monsterRoamPauseT > 0)) {
       this.monsterPatrolLegT = Math.max(0, this.monsterPatrolLegT - dt);
       this.monsterRoamPauseT = Math.max(0, this.monsterRoamPauseT - dt);
       if (Math.hypot(this.monsterPatrolWp.x - m.x, this.monsterPatrolWp.y - m.y) <= 34) {
@@ -2148,6 +2183,7 @@ export class BotController implements IActorController {
 
     if (slow) {
       // Check turret-repel (>38% max HP lost after >=4.5s active commitment) OR siege window timeout
+      // During Last Stand (<30% HP, >=8% HP), Boss NEVER breaks off or retreats from the player's door!
       const curRoom = this.monsterRoomId !== null ? world.rooms[this.monsterRoomId] : null;
       const curOwner = curRoom ? getRoomOwner(curRoom) : undefined;
       const isAiRoom = Boolean(curOwner && !curOwner.isPlayer);
@@ -2163,11 +2199,13 @@ export class BotController implements IActorController {
           ? 8.0
           : Math.max(9.5, 8.6 + aggMult * 1.4);
       const repelledByTurrets =
+        !isLastStand &&
         this.monsterRoomId !== null &&
         this.monsterDoorSiegeT >= 4.5 &&
         shouldRetargetDoor(this.monsterEngagedHp, m.hp, m.maxHp);
 
       if (
+        !isLastStand &&
         this.monsterRoomId !== null &&
         (repelledByTurrets || this.monsterDoorSiegeT >= maxSiegeWindow)
       ) {
@@ -2176,8 +2214,9 @@ export class BotController implements IActorController {
           (!directive.aiDetourActive || isAiRoom) &&
           this.monsterDoorSiegeT < maxSiegeWindow + 3.0
         ) {
-          if (m.skills.roar.cd <= 0 && this.monsterDoorSiegeT >= 2.8) {
-            dispatch(m.id, { type: 'useSkill', skill: 'roar' });
+          // Boss roar is temporarily disabled; press the weak door with frenzy instead
+          if (m.skills.frenzy.cd <= 0 && this.monsterDoorSiegeT >= 2.2) {
+            dispatch(m.id, { type: 'useSkill', skill: 'frenzy' });
           }
           this.monsterEngagedHp = m.hp;
         } else {
@@ -2193,14 +2232,9 @@ export class BotController implements IActorController {
             emitAwareness(false);
             return;
           }
-          if (m.skills.roar.cd <= 0 && this.monsterDoorSiegeT >= 2.8) {
-            dispatch(m.id, { type: 'useSkill', skill: 'roar' });
-            this.monsterEngagedHp = m.hp;
-          } else {
-            breakOffCurrentRoom(false, repelledByTurrets);
-            emitAwareness(false);
-            return;
-          }
+          breakOffCurrentRoom(false, repelledByTurrets);
+          emitAwareness(false);
+          return;
         }
       }
 
@@ -2360,20 +2394,11 @@ export class BotController implements IActorController {
           }
           const owner = getRoomOwner(r);
           const isAiDoor = Boolean(owner && !owner.isPlayer);
-          // Use Roar to temporarily disable room turrets & Frenzy to punch through doors (including lagging AI doors!)
-          if (m.skills.roar.cd <= 0 && this.monsterDoorSiegeT >= 2.8) {
-            let hasTurret = false;
-            for (let si = 0; si < r.slots.length; si++) {
-              if (r.slots[si].building?.kind === 'turret') {
-                hasTurret = true;
-                break;
-              }
-            }
-            if (hasTurret) {
-              dispatch(m.id, { type: 'useSkill', skill: 'roar' });
-            }
-          }
-          if (m.skills.frenzy.cd <= 0 && (isAiDoor || (aggMult >= 0.86 && !directive.aiDetourActive))) {
+          // Boss Roar / equipment power-disable is temporarily disabled; use Frenzy to batter doors (especially in Last Stand!)
+          if (
+            m.skills.frenzy.cd <= 0 &&
+            (isLastStand || isAiDoor || (aggMult >= 0.86 && !directive.aiDetourActive))
+          ) {
             dispatch(m.id, { type: 'useSkill', skill: 'frenzy' });
           }
         }

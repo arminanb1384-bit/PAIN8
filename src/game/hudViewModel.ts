@@ -1,10 +1,26 @@
-import { getBlackMarketDrawerViewModel, getPowerCutCost } from './blackMarket';
+import {
+  BM_MIN_ACCOUNT_LEVEL,
+  BM_POCKET_ITEMS,
+  getBlackMarketDrawerViewModel,
+  getBlackMarketUnlockCost,
+  getPowerCutCost,
+  isPointInFlareLight,
+} from './blackMarket';
 import { MONSTER_DODGE_CD, SURVIVOR_DODGE_CD } from './combatSystem';
 import { Config } from './config';
 import type { ContractModifiers } from './cursedContracts';
+import {
+  isTurretEvolutionUnlocked,
+  peekPendingTurretEvolutionForSlot,
+} from './roomDefenseSystem';
 import { isPointInForest } from './worldGeometry';
 import type {
+  ActiveBearTrap,
+  ActiveBloodGrenade,
+  ActiveFlareZone,
+  ActiveSoundDecoy,
   BloodBaitState,
+  BmItemId,
   BuildingKind,
   ContractOfferState,
   CrimsonFootprint,
@@ -27,8 +43,173 @@ import type {
   SirenBeaconHud,
   SupplyDropState,
   Survivor,
+  SurvivorHudData,
+  WeaponId,
   WoodlandZombie,
 } from './types';
+
+export interface SurvivorWeaponHudMeta {
+  weaponSlots: [WeaponId, WeaponId | null];
+  activeWeaponSlot: 0 | 1;
+  activeWeaponId: WeaponId;
+  rouletteAmmoLeft: number;
+  rouletteCylinderSize: number;
+  flamethrowerLowFuel: boolean;
+  flamethrowerOutOfFuel: boolean;
+  flamethrowerActive: boolean;
+  whipLatched: boolean;
+  bmAccountUnlocked: boolean;
+}
+
+const SURVIVOR_WEAPON_META_MAP = new WeakMap<SurvivorHudData, SurvivorWeaponHudMeta>();
+
+export function getSurvivorWeaponHudMeta(
+  surv: SurvivorHudData | null | undefined,
+): SurvivorWeaponHudMeta | null {
+  if (!surv) return null;
+  const cached = SURVIVOR_WEAPON_META_MAP.get(surv);
+  if (cached) return cached;
+  const fallbackPrimary: WeaponId = surv.gunLv > 0 ? 'shotgun' : 'pistol';
+  const fallbackSecondary: WeaponId | null = surv.gunLv > 0 ? 'rifle' : null;
+  return {
+    weaponSlots: [fallbackPrimary, fallbackSecondary],
+    activeWeaponSlot: 0,
+    activeWeaponId: fallbackPrimary,
+    rouletteAmmoLeft: Config.WEAPONS.devils_roulette.cylinderSize,
+    rouletteCylinderSize: Config.WEAPONS.devils_roulette.cylinderSize,
+    flamethrowerLowFuel: false,
+    flamethrowerOutOfFuel: false,
+    flamethrowerActive: false,
+    whipLatched: false,
+    bmAccountUnlocked: true,
+  };
+}
+
+export function buildQuickBlackMarketDrawer(
+  surv: SurvivorHudData,
+  bmAccountUnlocked: boolean,
+  hud: HudSnapshot,
+): DrawerViewModel {
+  if (!bmAccountUnlocked) {
+    return {
+      title: 'Black Market (Locked)',
+      badge: `LV.${BM_MIN_ACCOUNT_LEVEL}`,
+      layout: 'actions',
+      items: [
+        {
+          id: 'bm-locked',
+          title: `Unlocks at Account Lv.${BM_MIN_ACCOUNT_LEVEL}`,
+          subtitle: `Reach Account Lv.${BM_MIN_ACCOUNT_LEVEL} to open the in-match Black Market`,
+          costLabel: `LV.${BM_MIN_ACCOUNT_LEVEL}`,
+          enabled: false,
+          command: null,
+        },
+      ],
+    };
+  }
+
+  const unlockCost = surv.bmUnlockCost ?? getBlackMarketUnlockCost(1);
+  if (surv.roomId === null) {
+    return {
+      title: 'Black Market',
+      badge: 'CLAIM ROOM',
+      layout: 'actions',
+      items: [
+        {
+          id: 'bm-need-room',
+          title: 'Claim a Room First',
+          subtitle: 'Claim any bedroom in the Mansion to access your Black Market terminal',
+          costLabel: `$${unlockCost}`,
+          enabled: false,
+          command: null,
+        },
+      ],
+    };
+  }
+
+  if (!surv.bmUnlocked) {
+    return {
+      title: 'Black Market (Locked)',
+      badge: `OPEN $${unlockCost}`,
+      layout: 'actions',
+      items: [
+        {
+          id: 'unlock-black-market',
+          title: 'UNLOCK BLACK MARKET',
+          subtitle: 'Open underground contraband shop (6 items · 2 pocket slots)',
+          costLabel: `$${unlockCost}`,
+          enabled: surv.cash >= unlockCost,
+          command: { type: 'unlockBlackMarket' },
+          icon: 'market',
+          tone: 'emerald',
+        },
+      ],
+    };
+  }
+
+  const pocketSlots: [BmItemId | null, BmItemId | null] = surv.pocketItems
+    ? [surv.pocketItems[0], surv.pocketItems[1]]
+    : [null, null];
+  const usedCount = (pocketSlots[0] ? 1 : 0) + (pocketSlots[1] ? 1 : 0);
+  const hasFreePocket = usedCount < 2;
+  const sellCash = Config.EMERALD_SELL_CASH;
+
+  return {
+    title: 'Black Market Shop',
+    badge: `${surv.emeralds}E · ${usedCount}/2 POCKETS`,
+    layout: 'blackMarket',
+    items: [
+      ...BM_POCKET_ITEMS.map((item) => {
+        const canAfford = surv.cash >= item.cashCost && surv.emeralds >= item.emeraldCost;
+        const costLabel =
+          item.emeraldCost > 0 ? `$${item.cashCost} + ${item.emeraldCost}E` : `$${item.cashCost}`;
+        return {
+          id: `bm-buy-${item.id}`,
+          title: item.name,
+          subtitle: hasFreePocket ? item.desc : 'Pockets full (2/2) — use an item first',
+          costLabel,
+          enabled: canAfford && hasFreePocket,
+          allowInsufficientTap: true,
+          command: { type: 'buyBmItem', itemId: item.id } as const,
+          icon: item.emeraldCost > 0 ? ('emerald' as const) : ('market' as const),
+          tone: item.emeraldCost > 0 ? ('emerald' as const) : ('default' as const),
+        };
+      }),
+      {
+        id: 'sell-emerald',
+        title: 'Sell 1 Emerald',
+        subtitle: `Exchange 1 Emerald for +$${sellCash} Cash`,
+        costLabel: `+$${sellCash}`,
+        enabled: surv.emeralds >= 1,
+        command: { type: 'blackMarketTrade', action: 'sellEmerald' },
+        icon: 'emerald',
+        tone: 'emerald',
+      },
+    ],
+    blackMarket: {
+      emeralds: surv.emeralds,
+      cash: surv.cash,
+      sellCash,
+      baitCost: Config.BLOOD_BAIT_BASE_COST,
+      baitCd: 0,
+      baitActiveRoomId: null,
+      baitActiveTimer: 0,
+      sabotageUnlocked: hud.sabotageUnlocked,
+      powerCutCost: hud.sabotage?.powerCutCost ?? 90,
+      powerCutCd: hud.sabotage?.powerCutCd ?? 0,
+      powerCutDur: 8,
+      mimicCrateCost: 1,
+      mimicCrateCd: hud.sabotage?.mimicCrateCd ?? 0,
+      mimicCrateActive: hud.sabotage?.mimicCrateActive ?? false,
+      tools: [],
+      rivals: [],
+      structures: [],
+      unlockCost,
+      pocketItems: pocketSlots,
+      pocketCatalog: [...BM_POCKET_ITEMS],
+    },
+  };
+}
 
 const EMPTY_MIMICS: MimicCrate[] = [];
 const EMPTY_FOOTPRINTS: CrimsonFootprint[] = [];
@@ -37,6 +218,10 @@ const EMPTY_RUIN_LOOT: RuinLootPile[] = [];
 const EMPTY_SIRENS: SirenBeaconHud[] = [];
 const EMPTY_POWER_CUTS: Array<{ roomId: number; timer: number }> = [];
 const EMPTY_EVO_IDS: MonsterEvoId[] = [];
+const EMPTY_BLOOD_GRENADES: ActiveBloodGrenade[] = [];
+const EMPTY_BEAR_TRAPS: ActiveBearTrap[] = [];
+const EMPTY_FLARES: ActiveFlareZone[] = [];
+const EMPTY_SOUND_DECOYS: ActiveSoundDecoy[] = [];
 
 export type BuildingConfigTable =
   | typeof Config.PRINTERS
@@ -72,11 +257,16 @@ export interface HudViewModelContext {
   readonly nightEventTelegraph: NightEventState | null;
   readonly crateTargetedProjectiles: WeakSet<Projectile>;
   readonly pvpTargetedProjectiles: WeakSet<Projectile>;
+  readonly activeBloodGrenades: readonly ActiveBloodGrenade[];
+  readonly activeBearTraps: readonly ActiveBearTrap[];
+  readonly activeFlares: readonly ActiveFlareZone[];
+  readonly activeSoundDecoys: readonly ActiveSoundDecoy[];
 
   getPlayerSurvivor(): Survivor | null;
   getPlayerContractModifiers(): ContractModifiers;
   getIncomeRate(s: Survivor): number;
   isBlackMarketUnlocked(): boolean;
+  getBlackMarketUnlockFeeMultiplier(): number;
   inOwnRoom(s: Survivor): boolean;
   isDoorBraceWindowActive(rm: Room): boolean;
   distanceToDoorBox(rm: Room, x: number, y: number): number;
@@ -179,13 +369,13 @@ export function getDrawerViewModel(
     if (!ctx.isBlackMarketUnlocked()) {
       return {
         title: 'Black Market (Locked)',
-        badge: '🔒 LV.6',
+        badge: `🔒 LV.${BM_MIN_ACCOUNT_LEVEL}`,
         items: [
           {
             id: 'bm-locked',
-            title: 'Unlocks at Account Lv.6',
-            subtitle: 'Reach Account Lv.6 to repair and trade on the Black Market',
-            costLabel: '🔒 LV.6',
+            title: `Unlocks at Account Lv.${BM_MIN_ACCOUNT_LEVEL}`,
+            subtitle: `Reach Account Lv.${BM_MIN_ACCOUNT_LEVEL} to unlock ($60) and trade on the Black Market`,
+            costLabel: `🔒 LV.${BM_MIN_ACCOUNT_LEVEL}`,
             enabled: false,
             command: null,
           },
@@ -199,7 +389,11 @@ export function getDrawerViewModel(
       ctx.survivors,
       ctx.bloodBait,
       (kind, lv) => ctx.getBuildingTable(kind)[lv]?.name ?? kind,
-      { sabotageUnlocked: ctx.dayCount >= 2, mimicCrates: ctx.mimicCrates },
+      {
+        sabotageUnlocked: ctx.dayCount >= 2,
+        mimicCrates: ctx.mimicCrates,
+        unlockFeeMult: ctx.getBlackMarketUnlockFeeMultiplier(),
+      },
     );
   }
 
@@ -300,39 +494,113 @@ export function getDrawerViewModel(
   const currentCfg = table[b.lv];
   const nextCfg = table[b.lv + 1];
   const boostPct = Math.round(ctx.getSlotOverclockBonus(r, target.idx) * 100);
+  const isTurretEvoStep = b.kind === 'turret' && b.lv === 3 && Boolean(nextCfg);
+  const evoUnlocked = isTurretEvolutionUnlocked();
+  const resolvedTurretEvo =
+    b.kind === 'turret' && b.lv >= 4
+      ? b.turretEvo ?? peekPendingTurretEvolutionForSlot(target.idx)
+      : undefined;
 
   if (nextCfg) {
-    let sub = '';
-    if (b.kind === 'printer' && 'inc' in nextCfg) sub = `+$${nextCfg.inc}/s cash`;
-    else if (b.kind === 'turret' && 'dps' in nextCfg) sub = `${nextCfg.dps} DPS • faster fire`;
-    else if (b.kind === 'frost' && 'slow' in nextCfg)
-      sub = `Slows ${Math.round(nextCfg.slow * 100)}% (${nextCfg.dur}s)`;
-    else if (b.kind === 'drone' && 'hps' in nextCfg) sub = `Heals ${nextCfg.hps} HP/s`;
-    else if (b.kind === 'overclock' && 'boost' in nextCfg)
-      sub = `+${Math.round(nextCfg.boost * 100)}% adjacent boost`;
+    if (isTurretEvoStep) {
+      const emeraldCost = nextCfg.emeraldCost ?? 0;
+      const cashCost =
+        ctx.contractOffer.activeId === 'shadow_twin'
+          ? Math.ceil(nextCfg.cost * 1.2)
+          : nextCfg.cost;
+      if (!evoUnlocked) {
+        items.push({
+          id: 'upgrade-slot-evo-locked',
+          title: `Lv.5 Evolution (Lv.${Config.TURRET_EVOLUTIONS.unlockAccountLv}+)`,
+          subtitle: `Reach Account Lv.${Config.TURRET_EVOLUTIONS.unlockAccountLv} to evolve into Shock or Executioner`,
+          costLabel: `🔒 LV.${Config.TURRET_EVOLUTIONS.unlockAccountLv}`,
+          enabled: false,
+          command: null,
+          icon: 'turret',
+        });
+      } else {
+        const hasCash = s.cash >= cashCost;
+        const hasEmeralds = s.emeralds >= emeraldCost;
+        const canEvolve = hasCash && hasEmeralds;
+        const costLabel = emeraldCost > 0 ? `$${cashCost} + ${emeraldCost}💎` : `$${cashCost}`;
+        items.push(
+          {
+            id: 'upgrade-slot-evo-shock',
+            title: emeraldCost > 0 && !hasEmeralds ? 'Shock Turret (Need 💎)' : 'Shock Turret',
+            subtitle: `${Config.TURRET_EVOLUTIONS.shock.dps} DPS • 25% slow • 0.5s stun/5s`,
+            costLabel,
+            enabled: canEvolve,
+            allowInsufficientTap: emeraldCost > 0 && !hasEmeralds,
+            command: {
+              type: 'buyOrUpgrade',
+              target: 'upgradeSlot',
+              slotIdx: target.idx,
+              turretEvo: 'shock',
+            },
+            icon: 'turret',
+            tone: 'shock',
+          },
+          {
+            id: 'upgrade-slot-evo-executioner',
+            title: emeraldCost > 0 && !hasEmeralds ? 'Executioner (Need 💎)' : 'Executioner',
+            subtitle: `${Config.TURRET_EVOLUTIONS.executioner.dps} DPS • ${Config.TURRET_EVOLUTIONS.executioner.lowHpDps} DPS <50% Boss HP`,
+            costLabel,
+            enabled: canEvolve,
+            allowInsufficientTap: emeraldCost > 0 && !hasEmeralds,
+            command: {
+              type: 'buyOrUpgrade',
+              target: 'upgradeSlot',
+              slotIdx: target.idx,
+              turretEvo: 'executioner',
+            },
+            icon: 'turret',
+            tone: 'executioner',
+          },
+        );
+      }
+    } else {
+      let sub = '';
+      if (b.kind === 'printer' && 'inc' in nextCfg) sub = `+$${nextCfg.inc}/s cash`;
+      else if (b.kind === 'turret' && 'dps' in nextCfg) sub = `${nextCfg.dps} DPS • faster fire`;
+      else if (b.kind === 'frost' && 'slow' in nextCfg)
+        sub = `Slows ${Math.round(nextCfg.slow * 100)}% (${nextCfg.dur}s)`;
+      else if (b.kind === 'drone' && 'hps' in nextCfg) sub = `Heals ${nextCfg.hps} HP/s`;
+      else if (b.kind === 'overclock' && 'boost' in nextCfg)
+        sub = `+${Math.round(nextCfg.boost * 100)}% adjacent boost`;
 
-    const emeraldCost = nextCfg.emeraldCost ?? 0;
-    const hasCash = s.cash >= nextCfg.cost;
-    const hasEmeralds = s.emeralds >= emeraldCost;
-    items.push({
-      id: 'upgrade-slot',
-      title: emeraldCost > 0 && !hasEmeralds ? 'Need Emeralds' : `Upgrade Lv.${b.lv + 2}`,
-      subtitle:
-        emeraldCost > 0 && !hasEmeralds
-          ? `${sub} • Requires ${emeraldCost} 💎 (You have ${s.emeralds})`
-          : sub,
-      costLabel: emeraldCost > 0 ? `$${nextCfg.cost} + ${emeraldCost}💎` : `$${nextCfg.cost}`,
-      enabled: hasCash && hasEmeralds,
-      allowInsufficientTap: emeraldCost > 0 && !hasEmeralds,
-      command: { type: 'buyOrUpgrade', target: 'upgradeSlot', slotIdx: target.idx },
-      icon: emeraldCost > 0 ? 'emerald' : 'upgrade',
-      tone: emeraldCost > 0 ? 'emerald' : 'default',
-    });
+      const emeraldCost = nextCfg.emeraldCost ?? 0;
+      const cashCost =
+        ctx.contractOffer.activeId === 'shadow_twin'
+          ? Math.ceil(nextCfg.cost * 1.2)
+          : nextCfg.cost;
+      const hasCash = s.cash >= cashCost;
+      const hasEmeralds = s.emeralds >= emeraldCost;
+      items.push({
+        id: 'upgrade-slot',
+        title: emeraldCost > 0 && !hasEmeralds ? 'Need Emeralds' : `Upgrade Lv.${b.lv + 2}`,
+        subtitle:
+          emeraldCost > 0 && !hasEmeralds
+            ? `${sub} • Requires ${emeraldCost} 💎 (You have ${s.emeralds})`
+            : sub,
+        costLabel: emeraldCost > 0 ? `$${cashCost} + ${emeraldCost}💎` : `$${cashCost}`,
+        enabled: hasCash && hasEmeralds,
+        allowInsufficientTap: emeraldCost > 0 && !hasEmeralds,
+        command: { type: 'buyOrUpgrade', target: 'upgradeSlot', slotIdx: target.idx },
+        icon: emeraldCost > 0 ? 'emerald' : 'upgrade',
+        tone: emeraldCost > 0 ? 'emerald' : 'default',
+      });
+    }
   } else {
+    const maxSub =
+      resolvedTurretEvo === 'shock'
+        ? `${Config.TURRET_EVOLUTIONS.shock.dps} DPS • 25% slow • 0.5s stun/5s`
+        : resolvedTurretEvo === 'executioner'
+          ? `${Config.TURRET_EVOLUTIONS.executioner.dps} DPS • ${Config.TURRET_EVOLUTIONS.executioner.lowHpDps} DPS <50% Boss HP`
+          : 'Fully upgraded';
     items.push({
       id: 'slot-max',
       title: 'MAX LEVEL',
-      subtitle: 'Fully upgraded',
+      subtitle: maxSub,
       costLabel: 'MAX',
       enabled: false,
       command: null,
@@ -352,8 +620,14 @@ export function getDrawerViewModel(
   });
 
   const needsEmerald = Boolean(nextCfg && (nextCfg.emeraldCost ?? 0) > 0);
+  const displayName =
+    resolvedTurretEvo === 'shock'
+      ? 'Shock Turret'
+      : resolvedTurretEvo === 'executioner'
+        ? 'Executioner'
+        : currentCfg.name;
   return {
-    title: `${currentCfg.name} (Lv.${b.lv + 1})`,
+    title: `${displayName} (Lv.${b.lv + 1})`,
     badge:
       boostPct > 0
         ? needsEmerald
@@ -490,6 +764,87 @@ export function getHudSnapshot(
     }
   }
 
+  let survivorHud: SurvivorHudData | null = null;
+  if (pSurv) {
+    const rawSlots: [WeaponId, WeaponId | null] = pSurv.weaponSlots
+      ? [pSurv.weaponSlots[0], pSurv.weaponSlots[1]]
+      : [pSurv.gunLv > 0 ? 'shotgun' : 'pistol', pSurv.gunLv > 0 ? 'rifle' : null];
+    const activeSlot: 0 | 1 = pSurv.activeWeaponSlot === 1 && rawSlots[1] !== null ? 1 : 0;
+    const activeWeaponId: WeaponId = rawSlots[activeSlot] ?? rawSlots[0];
+    const cylSize = Config.WEAPONS.devils_roulette.cylinderSize;
+    const rouletteAmmoLeft = pSurv.rouletteState
+      ? Math.max(0, Math.min(cylSize, pSurv.rouletteState.ammoLeft))
+      : cylSize;
+    const flameCostPerSec = Config.WEAPONS.flamethrower.cashPerSec;
+    const flamethrowerOutOfFuel =
+      activeWeaponId === 'flamethrower' && pSurv.cash < Math.max(1, flameCostPerSec * 0.25);
+    const flamethrowerLowFuel =
+      activeWeaponId === 'flamethrower' && !flamethrowerOutOfFuel && pSurv.cash < flameCostPerSec * 3;
+
+    survivorHud = {
+      cash: Math.floor(pSurv.cash),
+      emeralds: pSurv.emeralds,
+      incomeRate: ctx.getIncomeRate(pSurv),
+      roomId: pSurv.roomId,
+      inOwnRoom: ctx.inOwnRoom(pSurv),
+      doorLv: room ? room.doorLv + 1 : 1,
+      doorCost: nextDoor ? nextDoor.cost : null,
+      doorHp: room ? Math.ceil(room.doorHp) : Config.DOORS[0].hp,
+      doorMaxHp: room ? room.doorMaxHp : Config.DOORS[0].hp,
+      doorBroken: room ? room.doorBroken : false,
+      repairCd: room ? Math.ceil(room.repairCd) : 0,
+      repairActive: Boolean(room && room.repairActiveT > 0),
+      bedLv: room ? room.bedLv + 1 : 1,
+      bedCost: nextBed ? nextBed.cost : null,
+      gunLv: pSurv.gunLv,
+      gunCost: nextGun ? nextGun.cost : null,
+      shotgunCd: Math.max(0, Number(pSurv.shootCd.toFixed(1))),
+      monsterNearDoor: Boolean(
+        room &&
+          mn &&
+          mn.hp > 0 &&
+          ctx.phase === 'NIGHT' &&
+          ctx.distanceToDoorBox(room, mn.x, mn.y) <= Config.SHOTGUN_DOOR_MANUAL_RANGE,
+      ),
+      isHunting: pSurv.isHunting,
+      alive: pSurv.alive,
+      inWoods,
+      carriedLoot: pSurv.carriedLoot,
+      zombieInRange,
+      extractionPanic,
+      extractionSeconds: Math.max(1, Math.ceil(ctx.phaseTimer)),
+      dodgeCd: Math.max(0, Number((pSurv.dodgeCd ?? 0).toFixed(2))),
+      dodgeMaxCd: pSurv.dodgeMaxCd ?? SURVIVOR_DODGE_CD,
+      dodgeActive: (pSurv.dodgeT ?? 0) > 0,
+      perfectBuffT: Math.max(0, Number((pSurv.perfectBuffT ?? 0).toFixed(2))),
+      incomingThreat: survivorIncomingThreat,
+      autoFire: ctx.playerAutoFire,
+      isSleeping: pSurv.isSleeping,
+      doorBraceWindow: Boolean(room && ctx.isDoorBraceWindowActive(room)),
+      pocketItems: pSurv.pocketItems
+        ? [pSurv.pocketItems[0], pSurv.pocketItems[1]]
+        : [null, null],
+      syringeBuffT: Math.max(0, Number((pSurv.syringeBuffT ?? 0).toFixed(2))),
+      visionBlurT: Math.max(0, Number((pSurv.visionBlurT ?? 0).toFixed(2))),
+      allSeeingPulseT: Math.max(0, Number((pSurv.allSeeingPulseT ?? 0).toFixed(2))),
+      bmUnlocked: Boolean(room && room.blackMarketRepaired),
+      bmUnlockCost: getBlackMarketUnlockCost(ctx.getBlackMarketUnlockFeeMultiplier()),
+    };
+
+    SURVIVOR_WEAPON_META_MAP.set(survivorHud, {
+      weaponSlots: rawSlots,
+      activeWeaponSlot: activeSlot,
+      activeWeaponId,
+      rouletteAmmoLeft,
+      rouletteCylinderSize: cylSize,
+      flamethrowerLowFuel,
+      flamethrowerOutOfFuel,
+      flamethrowerActive: (pSurv.flameActiveT ?? 0) > 0,
+      whipLatched: Boolean(pSurv.whipLatch),
+      bmAccountUnlocked: ctx.isBlackMarketUnlocked(),
+    });
+  }
+
   return {
     mode: ctx.mode,
     phase: ctx.phase,
@@ -503,49 +858,7 @@ export function getHudSnapshot(
     monsterMaxHp: mn ? mn.maxHp : ctx.getScaledMonsterLevelHp(0),
     aliveSurvivors,
     totalSurvivors: ctx.survivors.length,
-    survivor: pSurv
-      ? {
-          cash: Math.floor(pSurv.cash),
-          emeralds: pSurv.emeralds,
-          incomeRate: ctx.getIncomeRate(pSurv),
-          roomId: pSurv.roomId,
-          inOwnRoom: ctx.inOwnRoom(pSurv),
-          doorLv: room ? room.doorLv + 1 : 1,
-          doorCost: nextDoor ? nextDoor.cost : null,
-          doorHp: room ? Math.ceil(room.doorHp) : Config.DOORS[0].hp,
-          doorMaxHp: room ? room.doorMaxHp : Config.DOORS[0].hp,
-          doorBroken: room ? room.doorBroken : false,
-          repairCd: room ? Math.ceil(room.repairCd) : 0,
-          repairActive: Boolean(room && room.repairActiveT > 0),
-          bedLv: room ? room.bedLv + 1 : 1,
-          bedCost: nextBed ? nextBed.cost : null,
-          gunLv: pSurv.gunLv,
-          gunCost: nextGun ? nextGun.cost : null,
-          shotgunCd: Math.max(0, Number(pSurv.shootCd.toFixed(1))),
-          monsterNearDoor: Boolean(
-            room &&
-              mn &&
-              mn.hp > 0 &&
-              ctx.phase === 'NIGHT' &&
-              ctx.distanceToDoorBox(room, mn.x, mn.y) <= Config.SHOTGUN_DOOR_MANUAL_RANGE,
-          ),
-          isHunting: pSurv.isHunting,
-          alive: pSurv.alive,
-          inWoods,
-          carriedLoot: pSurv.carriedLoot,
-          zombieInRange,
-          extractionPanic,
-          extractionSeconds: Math.max(1, Math.ceil(ctx.phaseTimer)),
-          dodgeCd: Math.max(0, Number((pSurv.dodgeCd ?? 0).toFixed(2))),
-          dodgeMaxCd: pSurv.dodgeMaxCd ?? SURVIVOR_DODGE_CD,
-          dodgeActive: (pSurv.dodgeT ?? 0) > 0,
-          perfectBuffT: Math.max(0, Number((pSurv.perfectBuffT ?? 0).toFixed(2))),
-          incomingThreat: survivorIncomingThreat,
-          autoFire: ctx.playerAutoFire,
-          isSleeping: pSurv.isSleeping,
-          doorBraceWindow: Boolean(room && ctx.isDoorBraceWindowActive(room)),
-        }
-      : null,
+    survivor: survivorHud,
     monster:
       ctx.playerRole === 'monster' && mn
         ? {
@@ -620,5 +933,22 @@ export function getHudSnapshot(
     nightEvent: ctx.nightEvent ? { ...ctx.nightEvent } : null,
     greedPacks:
       ctx.greedPacks.length > 0 ? ctx.greedPacks.map((g) => ({ ...g })) : EMPTY_GREED_PACKS,
+    activeBloodGrenades:
+      ctx.activeBloodGrenades.length > 0
+        ? ctx.activeBloodGrenades.map((g) => ({ ...g }))
+        : EMPTY_BLOOD_GRENADES,
+    activeBearTraps:
+      ctx.activeBearTraps.length > 0
+        ? ctx.activeBearTraps.map((t) => ({ ...t }))
+        : EMPTY_BEAR_TRAPS,
+    activeFlares:
+      ctx.activeFlares.length > 0 ? ctx.activeFlares.map((f) => ({ ...f })) : EMPTY_FLARES,
+    activeSoundDecoys:
+      ctx.activeSoundDecoys.length > 0
+        ? ctx.activeSoundDecoys.map((d) => ({ ...d }))
+        : EMPTY_SOUND_DECOYS,
+    visionBlurT: pSurv ? Math.max(0, Number((pSurv.visionBlurT ?? 0).toFixed(2))) : 0,
+    allSeeingPulseT: pSurv ? Math.max(0, Number((pSurv.allSeeingPulseT ?? 0).toFixed(2))) : 0,
+    inFlareLight: Boolean(pSurv && isPointInFlareLight(pSurv.x, pSurv.y, ctx.activeFlares)),
   };
 }

@@ -5,6 +5,7 @@ export type BannerTone = 'prep' | 'night' | 'day' | '';
 export type EventFeedTone = 'danger' | 'warn' | 'info';
 export type FloorStyle = 'wood' | 'checker' | 'slate' | 'velvet' | 'terra' | 'rug';
 export type BuildingKind = 'printer' | 'turret' | 'frost' | 'drone' | 'overclock';
+export type TurretEvolutionKind = 'shock' | 'executioner';
 export type SurvivorAnimState = 'IDLE' | 'WALK' | 'SLEEP' | 'AIM' | 'SHOOT' | 'HURT' | 'DEAD';
 export type MonsterAnimState = 'IDLE' | 'WALK' | 'ATTACK' | 'ROAR' | 'DASH' | 'HURT';
 export type MonsterSkillKey = 'roar' | 'frenzy' | 'dash';
@@ -110,6 +111,8 @@ export interface Building {
   lockTy?: number;
   lockActive?: boolean;
   lockChirpDone?: boolean;
+  turretEvo?: TurretEvolutionKind;
+  shockStunCd?: number;
 }
 
 export interface RoomSlot {
@@ -194,6 +197,98 @@ export interface UnclaimedRoomProp {
   cashReward: number;
 }
 
+export type WeaponId =
+  | 'pistol'
+  | 'shotgun'
+  | 'rifle'
+  | 'barbed_whip'
+  | 'devils_roulette'
+  | 'flamethrower';
+
+export interface WhipLatchState {
+  targetKind: 'monster' | 'zombie' | 'survivor';
+  targetId: string | number;
+  holdT: number;
+  tickAcc: number;
+  tx: number;
+  ty: number;
+}
+
+export type BmItemId =
+  | 'blood_grenade'
+  | 'cursed_bear_trap'
+  | 'black_heart_syringe'
+  | 'flare'
+  | 'all_seeing_pulse'
+  | 'sound_decoy';
+
+export interface BmItemDef {
+  id: BmItemId;
+  name: string;
+  desc: string;
+  cashCost: number;
+  emeraldCost: number;
+  accent: string;
+}
+
+export interface ActiveBloodGrenade {
+  id: number;
+  ownerId: string;
+  sx: number;
+  sy: number;
+  tx: number;
+  ty: number;
+  x: number;
+  y: number;
+  flightT: number;
+  flightDur: number;
+  landed: boolean;
+  lureT: number;
+  maxLureT: number;
+  lureRadius: number;
+  blastRadius: number;
+  blastDmg: number;
+  pulseAcc: number;
+}
+
+export interface ActiveBearTrap {
+  id: number;
+  ownerId: string;
+  x: number;
+  y: number;
+  armDelay: number;
+  armed: boolean;
+  rootDur: number;
+  vulnMult: number;
+}
+
+export interface ActiveFlareZone {
+  id: number;
+  ownerId: string;
+  x: number;
+  y: number;
+  timer: number;
+  duration: number;
+  radius: number;
+  countersLanternWraith: boolean;
+}
+
+export interface ActiveSoundDecoy {
+  id: number;
+  ownerId: string;
+  x: number;
+  y: number;
+  timer: number;
+  duration: number;
+  pulseAcc: number;
+}
+
+export interface DevilsRouletteState {
+  ammoLeft: number;
+  chamberIdx: number;
+  bloodIdx: number;
+}
+
 export interface Survivor {
   id: string;
   name: string;
@@ -264,6 +359,22 @@ export interface Survivor {
   wardSpeedT?: number;
   gateCreakCdT?: number;
   wasInForest?: boolean;
+  weaponSlots?: [WeaponId, WeaponId | null];
+  activeWeaponSlot?: 0 | 1;
+  weaponLockT?: number;
+  whipLatch?: WhipLatchState | null;
+  rouletteState?: DevilsRouletteState;
+  flameActiveT?: number;
+  flameTickAcc?: number;
+  flameFuelAcc?: number;
+  flameNoFuelToastT?: number;
+  pocketItems?: [BmItemId | null, BmItemId | null];
+  syringeBuffT?: number;
+  syringeCrashPending?: boolean;
+  visionBlurT?: number;
+  allSeeingPulseT?: number;
+  lanternVisionShrinkT?: number;
+  mireSlowT?: number;
 }
 
 export interface WoodsTree {
@@ -340,6 +451,99 @@ export interface WoodlandZombie {
   heardRippleT?: number;
   /** Idle prowl sweep phase for Stalker directional cone scanning */
   patrolSweepPhase?: number;
+  /** Flamethrower / inferno burning DoT state */
+  burnT?: number;
+  burnDps?: number;
+  burnFromPlayer?: boolean;
+  burnShooterId?: string;
+  burnFxT?: number;
+  burnTickAcc?: number;
+  bearTrapRootT?: number;
+  bearTrapVulnT?: number;
+}
+
+export type Zone2MonsterKind =
+  | 'hollow_lancer'
+  | 'lantern_wraith'
+  | 'iron_butcher'
+  | 'mire_spitter'
+  | 'east_miniboss';
+
+export type Zone2MonsterState =
+  | 'PATROL'
+  | 'TELEGRAPH'
+  | 'ATTACK'
+  | 'VULNERABLE'
+  | 'RECOVER'
+  | 'RETURNING';
+
+export interface Zone2Monster {
+  id: number;
+  kind: Zone2MonsterKind;
+  name: string;
+  wing: 'north' | 'west' | 'east';
+  isMiniBoss: boolean;
+  x: number;
+  y: number;
+  homeX: number;
+  homeY: number;
+  radius: number;
+  hp: number;
+  maxHp: number;
+  speed: number;
+  alive: boolean;
+  facing: 1 | -1;
+  walkPhase: number;
+  state: Zone2MonsterState;
+  stateT: number;
+  stateMaxT: number;
+  cooldownT: number;
+  hitT: number;
+  stunT: number;
+  /** Dynamic damage multiplier (e.g., 1.5x during Mire Spitter glowing sac wind-up) */
+  damageTakenMult: number;
+  bearTrapRootT: number;
+  bearTrapVulnT: number;
+  burnT: number;
+  burnDps: number;
+  burnFromPlayer: boolean;
+  burnShooterId?: string;
+  burnTickAcc: number;
+  targetSurvivorId: string | null;
+  patrolX: number;
+  patrolY: number;
+  /** Telegraph visual/combat metadata */
+  telegraphAngle: number;
+  telegraphX: number;
+  telegraphY: number;
+  telegraphLen: number;
+  /** Hollow Lancer rocket charge velocity */
+  chargeVx: number;
+  chargeVy: number;
+  chargeHitDone: boolean;
+  /** Iron Butcher hook state */
+  hookActive: boolean;
+  hookX: number;
+  hookY: number;
+  hookHitDone: boolean;
+  /** Lantern Wraith glowing purple lure active flag */
+  lanternActive: boolean;
+  /** Kill rewards */
+  rewardEmeraldsMin: number;
+  rewardEmeraldsMax: number;
+  rewardCash: number;
+  dropsBloodKey: boolean;
+}
+
+export interface MireAcidPool {
+  id: number;
+  x: number;
+  y: number;
+  radius: number;
+  timer: number;
+  maxTimer: number;
+  slowPct: number;
+  dps: number;
 }
 
 export type MonsterAwarenessState = 'PATROL' | 'INVESTIGATE' | 'CHASE';
@@ -462,6 +666,9 @@ export interface Monster {
   directorSpeedMult?: number;
   /** Internal hidden AI Director surge flag for subtle distant growl audio cues */
   directorSurge?: boolean;
+  /** Cursed Bear Trap root & +35% damage taken vulnerability timers */
+  bearTrapRootT?: number;
+  bearTrapVulnT?: number;
 }
 
 export type MonsterEvoId = 'emp_roar' | 'trap_stalker' | 'siege_breaker' | 'phantom_step';
@@ -540,6 +747,10 @@ export interface Projectile {
   mutation?: MutationTrait | null;
   sourceRoomId?: number;
   sourceSlotIdx?: number;
+  weaponId?: WeaponId;
+  isBloodBullet?: boolean;
+  stunDur?: number;
+  turretEvo?: TurretEvolutionKind;
 }
 
 export interface Particle {
@@ -647,6 +858,7 @@ export interface MatchStats {
   kills: number;
   nightsSurvived?: number;
   zombiesKilled?: number;
+  bloodKeysEarned?: number;
 }
 
 export interface MatchEndResult {
@@ -662,10 +874,13 @@ export type GameCommand =
   | { type: 'walkToRoom'; roomId: number }
   | { type: 'buyOrUpgrade'; target: 'bed' | 'door' | 'repair' | 'gun' }
   | { type: 'buyOrUpgrade'; target: 'buildSlot'; slotIdx: number; kind: BuildingKind }
-  | { type: 'buyOrUpgrade'; target: 'upgradeSlot'; slotIdx: number }
+  | { type: 'buyOrUpgrade'; target: 'upgradeSlot'; slotIdx: number; turretEvo?: TurretEvolutionKind }
   | { type: 'sellSlot'; slotIdx: number }
   | { type: 'unlockSlot'; slotIdx: number }
   | { type: 'repairBlackMarket' }
+  | { type: 'unlockBlackMarket' }
+  | { type: 'buyBmItem'; itemId: BmItemId; slot?: 0 | 1 }
+  | { type: 'usePocketItem'; slot: 0 | 1; x?: number; y?: number }
   | { type: 'blackMarketTrade'; action: BlackMarketAction }
   | { type: 'throwBloodBait'; targetRoomId: number }
   | { type: 'sabotagePowerCut'; targetRoomId: number }
@@ -674,6 +889,9 @@ export type GameCommand =
   | { type: 'toggleHunt' }
   | { type: 'emergencyRepair' }
   | { type: 'fireShotgun' }
+  | { type: 'swapWeapon'; slot?: 0 | 1 }
+  | { type: 'equipWeapon'; slot: 0 | 1; weaponId: WeaponId }
+  | { type: 'cycleWeapon'; slot?: 0 | 1 }
   | { type: 'attack' }
   | { type: 'hiss' }
   | { type: 'useSkill'; skill: MonsterSkillKey }
@@ -738,6 +956,8 @@ export interface WorldView {
   readonly noiseRipples?: readonly NoiseRipple[];
   readonly forestShrines?: readonly ForestShrine[];
   readonly unclaimedProps?: readonly UnclaimedRoomProp[];
+  readonly zone2Monsters?: readonly Zone2Monster[];
+  readonly mireAcidPools?: readonly MireAcidPool[];
 }
 
 export interface IActorController {
@@ -759,7 +979,7 @@ export interface DrawerActionItem {
   enabled: boolean;
   command: GameCommand | null;
   icon?: BuildingKind | 'sell' | 'upgrade' | 'market' | 'emerald';
-  tone?: 'default' | 'sell' | 'emerald';
+  tone?: 'default' | 'sell' | 'emerald' | 'shock' | 'executioner';
   previewKind?: BuildingKind;
   allowInsufficientTap?: boolean;
 }
@@ -808,6 +1028,9 @@ export interface BlackMarketDrawerData {
   tools: BlackMarketToolInfo[];
   rivals: BlackMarketRivalTarget[];
   structures: BlackMarketMutateOption[];
+  unlockCost?: number;
+  pocketItems?: [BmItemId | null, BmItemId | null];
+  pocketCatalog?: BmItemDef[];
 }
 
 export interface DrawerViewModel {
@@ -852,6 +1075,12 @@ export interface SurvivorHudData {
   autoFire: boolean;
   isSleeping: boolean;
   doorBraceWindow?: boolean;
+  pocketItems?: [BmItemId | null, BmItemId | null];
+  syringeBuffT?: number;
+  visionBlurT?: number;
+  allSeeingPulseT?: number;
+  bmUnlocked?: boolean;
+  bmUnlockCost?: number;
 }
 
 export interface MonsterHudData {
@@ -936,6 +1165,13 @@ export interface HudSnapshot {
   nightEventTelegraph: NightEventState | null;
   nightEvent: NightEventState | null;
   greedPacks: GreedFogPack[];
+  activeBloodGrenades?: ActiveBloodGrenade[];
+  activeBearTraps?: ActiveBearTrap[];
+  activeFlares?: ActiveFlareZone[];
+  activeSoundDecoys?: ActiveSoundDecoy[];
+  visionBlurT?: number;
+  allSeeingPulseT?: number;
+  inFlareLight?: boolean;
 }
 
 export interface CameraState {

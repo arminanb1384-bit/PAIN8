@@ -1,52 +1,92 @@
-import { getContractById } from '../game/cursedContracts';
-import type { MatchEndResult, Role } from '../game/types';
+import { CURSED_CONTRACTS, getContractById } from '../game/cursedContracts';
+import type { MatchEndResult, Role, WeaponId } from '../game/types';
 import {
   BLOOD_OFFERINGS,
+  BLOOD_VAULT_PRICES,
+  CONTRABAND_CATALOG,
+  DAILY_MISSION_COUNT,
+  DAILY_MISSION_FREE_REROLLS_PER_DAY,
+  DAILY_MISSION_REWARD_SS,
   GACHA_CRATES,
+  MAX_ACCOUNT_LEVEL,
   MENU_BLACK_MARKET_CONVERSIONS,
+  MILESTONE_AUTO_CONTRACT_GRANTS,
   NIGHTMARE_COSMETIC_MILESTONES,
+  PERMANENT_WEAPON_CATALOG,
+  PERMANENT_WEAPON_MAX_LEVEL,
   ROOM_UPGRADE_MAX_LEVEL,
+  SECOND_WEAPON_SLOT_UNLOCK,
   SOUL_SHARD_VALUES,
-  calculateBloodKeysReward,
+  SURVIVAL_TALENT_CATALOG,
+  WEEKLY_MISSION_CHEST_REWARD,
+  WEEKLY_MISSION_CHEST_TARGET,
+  calculateBloodKeyMatchBreakdown,
   calculateNightmareXpReward,
   calculateSoulShardsReward,
+  createDefaultContrabandStash,
+  createDefaultDailyMissionsState,
+  createDefaultSurvivalTalents,
   extractMatchRiskStats,
+  getAccountXpForNextLevel,
   getBlackMarketGearById,
+  getContrabandById,
+  getDailyMissionById,
   getDirectCardBloodKeyPrice,
+  getEligibleDailyMissions,
+  getLevelUpRewards,
   getLoadoutItemById,
   getNextRoomUpgradeInfo,
   getNightmareCosmeticById,
   getNightmareProgress,
   getNightmareXpForNextLevel,
+  getPermanentWeaponById,
+  getPermanentWeaponUpgradeCost,
   getRoomUpgradeItemById,
   getRoomUpgradeMaxAllowedLevel,
+  getSmugglerPocketCap,
   getSoulShardIapPackById,
   getSoulShardSkinById,
+  getSurvivalTalentById,
   getUnlockedCosmeticsForLevel,
+  getUnownedVaultContracts,
+  getUnownedVaultCosmetics,
   getUtcDateKey,
+  getUtcWeekKey,
   getVictoryVaultItemById,
   getWinStreakBounty,
+  mapContractRarityToCardRarity,
+  pickDailyMissionsForLevel,
   requestRewardedAd,
   resolveMatchExtraction,
   rollGachaCrate,
+  type ActiveDailyMissionState,
   type BlackMarketGearId,
   type BlackMarketGearSlot,
   type BloodOfferingId,
+  type ContrabandId,
+  type ContrabandStash,
   type CosmeticCategory,
+  type DailyMissionsState,
   type EmeraldConversionId,
   type EquippedBlackMarketGear,
+  type ExtendedMatchStats,
   type GachaCrateId,
   type GachaRollResult,
   type MatchExtractionInput,
   type MatchExtractionResult,
   type MatchRiskStats,
+  type NightmareCosmeticDef,
   type NightmareLevelProgress,
   type RoomUpgradeItemId,
   type RoomUpgradeLevels,
   type SoulShardIapPackDef,
   type SoulShardsBreakdownItem,
+  type SurvivalTalentId,
+  type SurvivalTalentLevels,
   type WinStreakBounty,
 } from '../game/metaProgression';
+
+export const CURRENT_SAVE_VERSION = 2;
 
 export type AvatarId =
   | 'plague-mask'
@@ -106,8 +146,17 @@ export interface LastMatchRewardSnapshot {
   won: boolean;
 }
 
+export interface MatchLaunchLoadout {
+  weaponSlots: [WeaponId, WeaponId | null];
+  weaponLevels: Partial<Record<WeaponId, number>>;
+  carryInEmeralds: number;
+  contraband: ContrabandId | null;
+  talents: SurvivalTalentLevels;
+}
+
 export interface PlayerProfile {
-  version: 1;
+  version: 1 | 2;
+  saveVersion: number;
   callsign: string;
   avatarId: AvatarId;
   xp: number;
@@ -120,9 +169,20 @@ export interface PlayerProfile {
   nightmareXp: number;
   winStreak: number;
   restorableWinStreak: number;
+  winsWithoutBossKill: number;
   roomUpgrades: RoomUpgradeLevels;
   unlockedGearIds: BlackMarketGearId[];
   equippedGear: EquippedBlackMarketGear;
+  unlockedWeapons: WeaponId[];
+  weaponLevels: Partial<Record<WeaponId, number>>;
+  secondWeaponSlotUnlocked: boolean;
+  equippedWeapons: [WeaponId, WeaponId | null];
+  carryInEmeralds: number;
+  talents: SurvivalTalentLevels;
+  contrabandStash: ContrabandStash;
+  equippedContraband: ContrabandId | null;
+  grantedContractMilestones: number[];
+  dailyMissions: DailyMissionsState;
   dailyAdShards: DailyAdShardsState;
   unlockedContractIds: string[];
   unlockedLoadoutIds: string[];
@@ -137,14 +197,18 @@ export interface PlayerProfile {
 export interface PostMatchMetaSummary {
   soulShardsEarned: number;
   shardBreakdown: SoulShardsBreakdownItem[];
+  levelUpSoulShards: number;
   bloodKeysEarned: number;
+  levelUpBloodKeys: number;
   emeraldsBanked: number;
   emeraldsLost: number;
+  emeraldsSavedBySafePouch: number;
   lootedSoulShardsPersisted: number;
   nightmareXpEarned: number;
   beforeNightmare: NightmareLevelProgress;
   afterNightmare: NightmareLevelProgress;
   newlyUnlockedCosmeticIds: string[];
+  newlyAutoGrantedContractIds: string[];
   winStreakBefore: number;
   winStreakAfter: number;
   bounty: WinStreakBounty;
@@ -242,6 +306,8 @@ export interface RankTier {
 }
 
 export const RANK_TIERS: readonly RankTier[] = [
+  { minLevel: 25, title: 'NIGHTMARE LEGEND' },
+  { minLevel: 20, title: 'BLOOD WEAVER' },
   { minLevel: 15, title: 'APEX SURVIVOR' },
   { minLevel: 10, title: 'CURSE BREAKER' },
   { minLevel: 6, title: 'GRAVE KEEPER' },
@@ -249,12 +315,8 @@ export const RANK_TIERS: readonly RankTier[] = [
   { minLevel: 1, title: 'FRESH MEAT' },
 ] as const;
 
-/**
- * Smooth exponential progression curve: round(100 * level^1.35) XP per level.
- */
 export function getXpForNextLevel(level: number): number {
-  const safeLv = Math.max(1, Math.floor(level));
-  return Math.round(100 * Math.pow(safeLv, 1.35));
+  return getAccountXpForNextLevel(level);
 }
 
 export function getRankTitle(level: number): string {
@@ -284,10 +346,65 @@ export function generateDefaultCallsign(): string {
   return `Prey_${digits}`;
 }
 
-export function createDefaultProfile(now: number = Date.now()): PlayerProfile {
+function getUnlockedWeaponsForLevel(
+  level: number,
+  ownedList: readonly WeaponId[],
+): WeaponId[] {
+  const set = new Set<WeaponId>(['pistol']);
+  if (level >= 3) {
+    set.add('shotgun');
+  }
+  for (let i = 0; i < ownedList.length; i++) {
+    if (getPermanentWeaponById(ownedList[i])) {
+      set.add(ownedList[i]);
+    }
+  }
+  return Array.from(set);
+}
+
+function applyMilestoneAutoGrants(
+  level: number,
+  unlockedContractIds: readonly string[],
+  grantedMilestones: readonly number[],
+): {
+  unlockedContractIds: string[];
+  grantedMilestones: number[];
+  newlyGrantedIds: string[];
+} {
+  const owned = new Set<string>(unlockedContractIds);
+  const grantedSet = new Set<number>(grantedMilestones);
+  const newlyGrantedIds: string[] = [];
+
+  for (let i = 0; i < MILESTONE_AUTO_CONTRACT_GRANTS.length; i++) {
+    const rule = MILESTONE_AUTO_CONTRACT_GRANTS[i];
+    if (level < rule.level || grantedSet.has(rule.level)) continue;
+    grantedSet.add(rule.level);
+
+    let remaining = rule.count;
+    for (let ci = 0; ci < CURSED_CONTRACTS.length && remaining > 0; ci++) {
+      const c = CURSED_CONTRACTS[ci];
+      if (c.unlockedByDefault) continue;
+      if (mapContractRarityToCardRarity(c.rarity) !== rule.rarity) continue;
+      if (owned.has(c.id)) continue;
+      owned.add(c.id);
+      newlyGrantedIds.push(c.id);
+      remaining -= 1;
+    }
+  }
+
   return {
-    version: 1,
-    callsign: generateDefaultCallsign(),
+    unlockedContractIds: Array.from(owned),
+    grantedMilestones: Array.from(grantedSet).sort((a, b) => a - b),
+    newlyGrantedIds,
+  };
+}
+
+export function createDefaultProfile(now: number = Date.now()): PlayerProfile {
+  const callsign = generateDefaultCallsign();
+  return {
+    version: 2,
+    saveVersion: CURRENT_SAVE_VERSION,
+    callsign,
     avatarId: 'plague-mask',
     xp: 0,
     level: 1,
@@ -306,6 +423,7 @@ export function createDefaultProfile(now: number = Date.now()): PlayerProfile {
     nightmareXp: 0,
     winStreak: 0,
     restorableWinStreak: 0,
+    winsWithoutBossKill: 0,
     roomUpgrades: {
       bed: 1,
       door: 1,
@@ -315,6 +433,16 @@ export function createDefaultProfile(now: number = Date.now()): PlayerProfile {
       weapon: null,
       wearable: null,
     },
+    unlockedWeapons: ['pistol'],
+    weaponLevels: { pistol: 1 },
+    secondWeaponSlotUnlocked: false,
+    equippedWeapons: ['pistol', null],
+    carryInEmeralds: 0,
+    talents: createDefaultSurvivalTalents(1),
+    contrabandStash: createDefaultContrabandStash(),
+    equippedContraband: null,
+    grantedContractMilestones: [],
+    dailyMissions: createDefaultDailyMissionsState(1, now, callsign),
     dailyAdShards: {
       dateKey: getUtcDateKey(now),
       count: 0,
@@ -362,22 +490,157 @@ function sanitizeNullableId(value: unknown): string | null {
 }
 
 function normalizeLevelAndXp(levelInput: number, xpInput: number): { level: number; xp: number } {
-  let level = Math.max(1, Math.min(999, Math.floor(levelInput)));
+  let level = Math.max(1, Math.min(MAX_ACCOUNT_LEVEL, Math.floor(levelInput)));
   let xp = Math.max(0, Math.floor(xpInput));
   let guard = 0;
-  while (xp >= getXpForNextLevel(level) && level < 999 && guard < 1000) {
+  while (level < MAX_ACCOUNT_LEVEL && xp >= getXpForNextLevel(level) && guard < 100) {
     xp -= getXpForNextLevel(level);
     level += 1;
     guard += 1;
   }
+  if (level >= MAX_ACCOUNT_LEVEL) {
+    level = MAX_ACCOUNT_LEVEL;
+    xp = 0;
+  }
   return { level, xp };
 }
 
-export function validateAndNormalizeProfile(raw: unknown): PlayerProfile | null {
+function refreshDailyMissionsState(
+  rawState: unknown,
+  accountLevel: number,
+  now: number,
+  seedSalt: string,
+): DailyMissionsState {
+  const dateKey = getUtcDateKey(now);
+  const weekKey = getUtcWeekKey(now);
+  const eligibleIds = new Set(getEligibleDailyMissions(accountLevel).map((m) => m.id));
+
+  if (!rawState || typeof rawState !== 'object') {
+    return createDefaultDailyMissionsState(accountLevel, now, seedSalt);
+  }
+  const obj = rawState as Record<string, unknown>;
+  const sameWeek = obj.weekKey === weekKey;
+  const weeklyCompleted = sameWeek ? clampNonNegInt(obj.weeklyCompleted, 999) : 0;
+  const weeklyChestClaimed = sameWeek ? Boolean(obj.weeklyChestClaimed) : false;
+
+  if (obj.dateKey !== dateKey || !Array.isArray(obj.missions)) {
+    return {
+      dateKey,
+      rerollsRemaining: DAILY_MISSION_FREE_REROLLS_PER_DAY,
+      missions: pickDailyMissionsForLevel(accountLevel, dateKey, [], seedSalt),
+      weekKey,
+      weeklyCompleted,
+      weeklyChestClaimed,
+    };
+  }
+
+  const rerollsRemaining = clampNonNegInt(
+    obj.rerollsRemaining,
+    DAILY_MISSION_FREE_REROLLS_PER_DAY,
+  );
+  const validMissions: ActiveDailyMissionState[] = [];
+  const usedIds = new Set<string>();
+
+  for (let i = 0; i < obj.missions.length && validMissions.length < DAILY_MISSION_COUNT; i++) {
+    const rawM = obj.missions[i] as Record<string, unknown> | null;
+    if (!rawM || typeof rawM !== 'object') continue;
+    const id = typeof rawM.missionId === 'string' ? rawM.missionId : '';
+    const def = getDailyMissionById(id);
+    if (!def || !eligibleIds.has(def.id) || usedIds.has(def.id)) continue;
+    usedIds.add(def.id);
+    const progress = clampNonNegInt(rawM.progress, def.target);
+    const completed = Boolean(rawM.completed) || progress >= def.target;
+    const claimed = completed && Boolean(rawM.claimed);
+    validMissions.push({
+      missionId: def.id,
+      progress: completed ? def.target : progress,
+      target: def.target,
+      completed,
+      claimed,
+    });
+  }
+
+  if (validMissions.length < DAILY_MISSION_COUNT) {
+    const replacements = pickDailyMissionsForLevel(
+      accountLevel,
+      dateKey,
+      Array.from(usedIds),
+      `${seedSalt}:fill`,
+    );
+    for (let i = 0; i < replacements.length && validMissions.length < DAILY_MISSION_COUNT; i++) {
+      if (!usedIds.has(replacements[i].missionId)) {
+        usedIds.add(replacements[i].missionId);
+        validMissions.push(replacements[i]);
+      }
+    }
+  }
+
+  return {
+    dateKey,
+    rerollsRemaining,
+    missions: validMissions,
+    weekKey,
+    weeklyCompleted,
+    weeklyChestClaimed,
+  };
+}
+
+/**
+ * Explicit save migration guard from v1 (or unversioned legacy saves) to CURRENT_SAVE_VERSION (v2).
+ * Never throws or drops earned currencies, levels, stats, contracts, or unlocked gear.
+ */
+export function migrateProfilePayload(raw: unknown): Record<string, unknown> | null {
   if (!raw || typeof raw !== 'object') return null;
   const obj = raw as Record<string, unknown>;
 
-  if (obj.version !== undefined && obj.version !== 1) return null;
+  const rawSaveVersion =
+    typeof obj.saveVersion === 'number' && Number.isFinite(obj.saveVersion)
+      ? Math.floor(obj.saveVersion)
+      : typeof obj.version === 'number' && Number.isFinite(obj.version)
+        ? Math.floor(obj.version)
+        : 1;
+
+  if (rawSaveVersion < 1 || rawSaveVersion > CURRENT_SAVE_VERSION) {
+    return null;
+  }
+
+  if (rawSaveVersion === CURRENT_SAVE_VERSION) {
+    return obj;
+  }
+
+  // Upgrade v1 -> v2 preserving all progress & migrating legacy weapon gear into permanent arsenal
+  const legacyGear = sanitizeStringArray(obj.unlockedGearIds);
+  const migratedWeapons = new Set<string>(sanitizeStringArray(obj.unlockedWeapons));
+  migratedWeapons.add('pistol');
+  if (legacyGear.includes('shotgun')) migratedWeapons.add('shotgun');
+  if (legacyGear.includes('rifle')) migratedWeapons.add('rifle');
+
+  const legacyEquipped =
+    obj.equippedGear && typeof obj.equippedGear === 'object'
+      ? (obj.equippedGear as Record<string, unknown>)
+      : {};
+  const legacyWeapon =
+    legacyEquipped.weapon === 'rifle' || legacyEquipped.weapon === 'shotgun'
+      ? (legacyEquipped.weapon as WeaponId)
+      : 'pistol';
+
+  return {
+    ...obj,
+    version: 2,
+    saveVersion: CURRENT_SAVE_VERSION,
+    unlockedWeapons:
+      Array.isArray(obj.unlockedWeapons) && obj.unlockedWeapons.length > 0
+        ? obj.unlockedWeapons
+        : Array.from(migratedWeapons),
+    equippedWeapons: Array.isArray(obj.equippedWeapons)
+      ? obj.equippedWeapons
+      : [legacyWeapon, null],
+  };
+}
+
+export function validateAndNormalizeProfile(raw: unknown): PlayerProfile | null {
+  const obj = migrateProfilePayload(raw);
+  if (!obj) return null;
 
   const avatarId: AvatarId =
     typeof obj.avatarId === 'string' &&
@@ -422,6 +685,7 @@ export function validateAndNormalizeProfile(raw: unknown): PlayerProfile | null 
   const winStreak = clampNonNegInt(obj.winStreak, 9999);
   const restorableWinStreak =
     winStreak === 0 ? clampNonNegInt(obj.restorableWinStreak, 9999) : 0;
+  const winsWithoutBossKill = clampNonNegInt(obj.winsWithoutBossKill, 9999);
 
   const maxRoomUpgradeForAccount = getRoomUpgradeMaxAllowedLevel(level);
   const rawRoomUpgrades = (obj.roomUpgrades && typeof obj.roomUpgrades === 'object'
@@ -456,6 +720,72 @@ export function validateAndNormalizeProfile(raw: unknown): PlayerProfile | null 
     wearable: validateGearSlot(rawEquippedGear.wearable, 'wearable'),
   };
 
+  // Permanent Weapons, 2nd Slot & Weapon Levels
+  const rawUnlockedWeapons = sanitizeStringArray(obj.unlockedWeapons).filter(
+    (id): id is WeaponId => getPermanentWeaponById(id) !== null,
+  );
+  const unlockedWeapons = getUnlockedWeaponsForLevel(level, rawUnlockedWeapons);
+
+  const rawWeaponLevels = (obj.weaponLevels && typeof obj.weaponLevels === 'object'
+    ? obj.weaponLevels
+    : {}) as Record<string, unknown>;
+  const weaponLevels: Partial<Record<WeaponId, number>> = {};
+  for (let i = 0; i < unlockedWeapons.length; i++) {
+    const wId = unlockedWeapons[i];
+    const lvVal = rawWeaponLevels[wId];
+    weaponLevels[wId] =
+      typeof lvVal === 'number' && Number.isFinite(lvVal)
+        ? Math.max(1, Math.min(PERMANENT_WEAPON_MAX_LEVEL, Math.floor(lvVal)))
+        : 1;
+  }
+
+  const secondWeaponSlotUnlocked = Boolean(obj.secondWeaponSlotUnlocked);
+  const rawEqWeapons = Array.isArray(obj.equippedWeapons) ? obj.equippedWeapons : [];
+  const rawSlot0 = typeof rawEqWeapons[0] === 'string' ? (rawEqWeapons[0] as WeaponId) : 'pistol';
+  const rawSlot1 = typeof rawEqWeapons[1] === 'string' ? (rawEqWeapons[1] as WeaponId) : null;
+  const slot0: WeaponId = unlockedWeapons.includes(rawSlot0) ? rawSlot0 : 'pistol';
+  const slot1: WeaponId | null =
+    secondWeaponSlotUnlocked && rawSlot1 && unlockedWeapons.includes(rawSlot1) ? rawSlot1 : null;
+  const equippedWeapons: [WeaponId, WeaponId | null] = [slot0, slot1];
+
+  // 6 Survival Talents
+  const rawTalents = (obj.talents && typeof obj.talents === 'object'
+    ? obj.talents
+    : {}) as Record<string, unknown>;
+  const talents: SurvivalTalentLevels = createDefaultSurvivalTalents(level);
+  for (let i = 0; i < SURVIVAL_TALENT_CATALOG.length; i++) {
+    const tDef = SURVIVAL_TALENT_CATALOG[i];
+    const rawVal = rawTalents[tDef.id];
+    const parsedLv =
+      typeof rawVal === 'number' && Number.isFinite(rawVal) ? Math.floor(rawVal) : 0;
+    const minLv = tDef.id === 'smuggler_pocket' && level >= 5 ? 1 : 0;
+    talents[tDef.id] = Math.max(minLv, Math.min(tDef.maxLevel, parsedLv));
+  }
+
+  const smugglerCap = getSmugglerPocketCap(talents, level);
+  const carryInEmeralds = Math.min(
+    emeralds,
+    smugglerCap,
+    clampNonNegInt(obj.carryInEmeralds, 3),
+  );
+
+  // Contraband Stash & Active Selection
+  const rawStash = (obj.contrabandStash && typeof obj.contrabandStash === 'object'
+    ? obj.contrabandStash
+    : {}) as Record<string, unknown>;
+  const contrabandStash: ContrabandStash = createDefaultContrabandStash();
+  for (let i = 0; i < CONTRABAND_CATALOG.length; i++) {
+    const cDef = CONTRABAND_CATALOG[i];
+    contrabandStash[cDef.id] = clampNonNegInt(rawStash[cDef.id], 999);
+  }
+  const rawEqContraband = sanitizeNullableId(obj.equippedContraband);
+  const equippedContraband: ContrabandId | null =
+    rawEqContraband &&
+    getContrabandById(rawEqContraband) !== null &&
+    contrabandStash[rawEqContraband as ContrabandId] > 0
+      ? (rawEqContraband as ContrabandId)
+      : null;
+
   const rawDailyAd = (obj.dailyAdShards && typeof obj.dailyAdShards === 'object'
     ? obj.dailyAdShards
     : {}) as Record<string, unknown>;
@@ -468,7 +798,19 @@ export function validateAndNormalizeProfile(raw: unknown): PlayerProfile | null 
     count: clampNonNegInt(rawDailyAd.count, SOUL_SHARD_VALUES.WATCH_AD_DAILY_LIMIT),
   };
 
-  const unlockedContractIds = sanitizeStringArray(obj.unlockedContractIds);
+  // Zero-Duplicate Auto-Grant Milestones (2 Rare @Lv.10, 2 Epic @Lv.20, 1 Legendary @Lv.25)
+  const rawGrantedMilestones = Array.isArray(obj.grantedContractMilestones)
+    ? obj.grantedContractMilestones
+        .filter((v): v is number => typeof v === 'number' && Number.isFinite(v))
+        .map((v) => Math.floor(v))
+    : [];
+  const rawContractIds = sanitizeStringArray(obj.unlockedContractIds).filter(
+    (id) => getContractById(id) !== null,
+  );
+  const milestoneResult = applyMilestoneAutoGrants(level, rawContractIds, rawGrantedMilestones);
+  const unlockedContractIds = milestoneResult.unlockedContractIds;
+  const grantedContractMilestones = milestoneResult.grantedMilestones;
+
   const unlockedLoadoutIds = sanitizeStringArray(obj.unlockedLoadoutIds).filter(
     (id) => getLoadoutItemById(id) !== null,
   );
@@ -492,7 +834,7 @@ export function validateAndNormalizeProfile(raw: unknown): PlayerProfile | null 
       : null;
 
   const nightmareProgress = getNightmareProgress(nightmareXp);
-  const milestoneCosmetics = getUnlockedCosmeticsForLevel(nightmareProgress.level).map(
+  const milestoneCosmetics = getUnlockedCosmeticsForLevel(Math.max(level, nightmareProgress.level)).map(
     (c) => c.id,
   );
   const unlockedCosmeticIds = Array.from(
@@ -543,8 +885,11 @@ export function validateAndNormalizeProfile(raw: unknown): PlayerProfile | null 
     };
   }
 
+  const dailyMissions = refreshDailyMissionsState(obj.dailyMissions, level, Date.now(), callsign);
+
   return {
-    version: 1,
+    version: 2,
+    saveVersion: CURRENT_SAVE_VERSION,
     callsign,
     avatarId,
     xp,
@@ -557,9 +902,20 @@ export function validateAndNormalizeProfile(raw: unknown): PlayerProfile | null 
     nightmareXp,
     winStreak,
     restorableWinStreak,
+    winsWithoutBossKill,
     roomUpgrades,
     unlockedGearIds,
     equippedGear,
+    unlockedWeapons,
+    weaponLevels,
+    secondWeaponSlotUnlocked,
+    equippedWeapons,
+    carryInEmeralds,
+    talents,
+    contrabandStash,
+    equippedContraband,
+    grantedContractMilestones,
+    dailyMissions,
     dailyAdShards,
     unlockedContractIds,
     unlockedLoadoutIds,
@@ -600,51 +956,57 @@ export function calculateMatchXp(result: MatchEndResult): {
   items: XpBreakdownItem[];
   totalXp: number;
 } {
-  const nights = Math.max(0, Math.floor(result.stats.nightsSurvived ?? 0));
-  const dmg = Math.max(0, Math.round(result.stats.dmg ?? 0));
-  const zombies = Math.max(0, Math.floor(result.stats.zombiesKilled ?? 0));
-  const eliminations = Math.max(0, Math.floor(result.stats.kills ?? 0));
-  const role: Role = result.role;
+  const survivalSec = Math.max(0, Math.floor(result.stats.time ?? 0));
+  const ext = result.stats as ExtendedMatchStats;
+  const bossKilled = Boolean(ext.bossKilled);
+  const hasLoot =
+    (ext.cratesLooted ?? 0) > 0 ||
+    (ext.forestCratesBroken ?? 0) > 0 ||
+    (ext.emeraldsLooted ?? 0) > 0 ||
+    (result.stats.dmg ?? 0) >= 150;
 
-  const nightsXp = nights * 50;
-  const dmgXp = dmg > 0 ? Math.max(5, Math.min(300, Math.round(dmg * 0.18))) : 0;
-  const slayCount = role === 'monster' ? eliminations : zombies;
-  const slayXp = role === 'monster' ? eliminations * 40 : zombies * 25;
-  const victoryXp = result.won ? 125 : 0;
+  if (result.won) {
+    const victoryXp = 100;
+    const bossXp = bossKilled ? 25 : 0;
+    const lootXp = hasLoot ? 10 : 0;
+    const items: XpBreakdownItem[] = [
+      {
+        id: 'victory',
+        label: 'Victory Base',
+        detail: `${survivalSec}s survived`,
+        xp: victoryXp,
+        accent: 'gold',
+      },
+      {
+        id: 'zombies',
+        label: 'Boss Slain',
+        detail: bossKilled ? 'Main Boss killed' : 'Dawn survival',
+        xp: bossXp,
+        accent: 'crimson',
+      },
+      {
+        id: 'damage',
+        label: 'Forest & Loot',
+        detail: hasLoot ? 'Active run' : 'Passive run',
+        xp: lootXp,
+        accent: 'bone',
+      },
+    ];
+    return { items, totalXp: victoryXp + bossXp + lootXp };
+  }
 
+  const ratio = Math.max(0, Math.min(1, survivalSec / 240));
+  const survivalXp = Math.round(35 + ratio * (65 - 35));
   const items: XpBreakdownItem[] = [
     {
       id: 'nights',
-      label: 'Nights Survived',
-      detail: nights === 1 ? '1 night' : `${nights} nights`,
-      xp: nightsXp,
+      label: 'Survival Time',
+      detail: `${survivalSec}s / 240s`,
+      xp: survivalXp,
       accent: 'bone',
-    },
-    {
-      id: 'damage',
-      label: 'Damage Dealt',
-      detail: `${dmg.toLocaleString()} dmg`,
-      xp: dmgXp,
-      accent: 'bone',
-    },
-    {
-      id: 'zombies',
-      label: role === 'monster' ? 'Prey Eliminated' : 'Zombies Slain',
-      detail: `${slayCount} slain`,
-      xp: slayXp,
-      accent: 'crimson',
-    },
-    {
-      id: 'victory',
-      label: 'Victory Bonus',
-      detail: result.won ? 'Survived' : 'Defeated',
-      xp: victoryXp,
-      accent: 'gold',
     },
   ];
-
-  const totalXp = nightsXp + dmgXp + slayXp + victoryXp;
-  return { items, totalXp };
+  return { items, totalXp: survivalXp };
 }
 
 export class AccountStorageService {
@@ -655,9 +1017,6 @@ export class AccountStorageService {
     this.adapter = adapter;
   }
 
-  /**
-   * Swap storage backend cleanly (e.g. LocalStorage -> Firebase/Supabase) without touching GameEngine or UI.
-   */
   setAdapter(adapter: IAccountStorageAdapter): void {
     this.adapter = adapter;
     this.cached = null;
@@ -691,6 +1050,8 @@ export class AccountStorageService {
     const normalized = validateAndNormalizeProfile(profile) ?? createDefaultProfile();
     const stamped: PlayerProfile = {
       ...normalized,
+      saveVersion: CURRENT_SAVE_VERSION,
+      version: 2,
       updatedAt: Date.now(),
     };
     this.cached = stamped;
@@ -716,21 +1077,320 @@ export class AccountStorageService {
     });
   }
 
-  /**
-   * Character gear & weapons are strictly removed from Soul Shard purchases.
-   * Retained for interface compatibility; always rejects Soul Shard gear purchases.
-   */
   unlockLoadoutItem(
     _itemId: string,
   ): { ok: true; profile: PlayerProfile } | { ok: false; error: string } {
     return {
       ok: false,
-      error: 'Character gear and weapons cannot be purchased with Soul Shards. Use Emeralds in the Black Market.',
+      error: 'Legacy loadout items are deprecated. Use Permanent Weapons & Survival Talents.',
     };
   }
 
   // ============================================================================
-  // Blood Keys: Direct Card Buy & 3 Gacha Crates (with Duplicate Shard Conversion)
+  // Permanent Weapons, 2nd Slot, Menu Weapon Levels, Talents, Carry-In & Contraband
+  // ============================================================================
+
+  unlockPermanentWeapon(
+    weaponId: WeaponId,
+  ): { ok: true; profile: PlayerProfile } | { ok: false; error: string } {
+    const def = getPermanentWeaponById(weaponId);
+    if (!def) {
+      return { ok: false, error: 'Unknown weapon.' };
+    }
+    const current = this.getProfile();
+    if (current.unlockedWeapons.includes(weaponId)) {
+      return { ok: false, error: `${def.name} is already unlocked.` };
+    }
+    if (current.level < def.requiredAccountLevel) {
+      return {
+        ok: false,
+        error: `Requires Account Lv.${def.requiredAccountLevel} to unlock ${def.name}.`,
+      };
+    }
+    if (current.soulShards < def.shardCost) {
+      return { ok: false, error: 'Not enough Soul Shards.' };
+    }
+    if (current.emeralds < def.emeraldCost) {
+      return { ok: false, error: 'Not enough Emeralds.' };
+    }
+
+    const updated = this.saveProfile({
+      ...current,
+      soulShards: current.soulShards - def.shardCost,
+      emeralds: current.emeralds - def.emeraldCost,
+      unlockedWeapons: [...current.unlockedWeapons, weaponId],
+      weaponLevels: {
+        ...current.weaponLevels,
+        [weaponId]: Math.max(1, current.weaponLevels[weaponId] ?? 1),
+      },
+    });
+    return { ok: true, profile: updated };
+  }
+
+  upgradePermanentWeapon(
+    weaponId: WeaponId,
+  ): { ok: true; profile: PlayerProfile; newLevel: number; shardCost: number } | { ok: false; error: string } {
+    const def = getPermanentWeaponById(weaponId);
+    if (!def) {
+      return { ok: false, error: 'Unknown weapon.' };
+    }
+    const current = this.getProfile();
+    if (!current.unlockedWeapons.includes(weaponId)) {
+      return { ok: false, error: `${def.name} must be unlocked first.` };
+    }
+    const curLv = Math.max(1, current.weaponLevels[weaponId] ?? 1);
+    if (curLv >= PERMANENT_WEAPON_MAX_LEVEL) {
+      return { ok: false, error: `${def.name} is already at max Lv.${PERMANENT_WEAPON_MAX_LEVEL}.` };
+    }
+    const targetLv = curLv + 1;
+    const cost = getPermanentWeaponUpgradeCost(targetLv);
+    if (cost === null) {
+      return { ok: false, error: 'Weapon upgrade tier unavailable.' };
+    }
+    if (current.soulShards < cost) {
+      return { ok: false, error: 'Not enough Soul Shards.' };
+    }
+
+    const updated = this.saveProfile({
+      ...current,
+      soulShards: current.soulShards - cost,
+      weaponLevels: {
+        ...current.weaponLevels,
+        [weaponId]: targetLv,
+      },
+    });
+    return { ok: true, profile: updated, newLevel: targetLv, shardCost: cost };
+  }
+
+  unlockSecondWeaponSlot():
+    | { ok: true; profile: PlayerProfile }
+    | { ok: false; error: string } {
+    const current = this.getProfile();
+    if (current.secondWeaponSlotUnlocked) {
+      return { ok: false, error: '2nd Weapon Slot is already unlocked.' };
+    }
+    if (current.level < SECOND_WEAPON_SLOT_UNLOCK.requiredAccountLevel) {
+      return {
+        ok: false,
+        error: `Requires Account Lv.${SECOND_WEAPON_SLOT_UNLOCK.requiredAccountLevel} to unlock 2nd Weapon Slot.`,
+      };
+    }
+    if (current.soulShards < SECOND_WEAPON_SLOT_UNLOCK.shardCost) {
+      return { ok: false, error: 'Not enough Soul Shards.' };
+    }
+    if (current.emeralds < SECOND_WEAPON_SLOT_UNLOCK.emeraldCost) {
+      return { ok: false, error: 'Not enough Emeralds.' };
+    }
+
+    const updated = this.saveProfile({
+      ...current,
+      soulShards: current.soulShards - SECOND_WEAPON_SLOT_UNLOCK.shardCost,
+      emeralds: current.emeralds - SECOND_WEAPON_SLOT_UNLOCK.emeraldCost,
+      secondWeaponSlotUnlocked: true,
+    });
+    return { ok: true, profile: updated };
+  }
+
+  equipWeaponSlot(
+    slot: 0 | 1,
+    weaponId: WeaponId | null,
+  ): { ok: true; profile: PlayerProfile } | { ok: false; error: string } {
+    const current = this.getProfile();
+    if (slot === 1 && !current.secondWeaponSlotUnlocked) {
+      return { ok: false, error: '2nd Weapon Slot is locked (unlocks at Lv.8 for 500 SS + 3E).' };
+    }
+    if (slot === 0 && weaponId === null) {
+      return { ok: false, error: 'Primary weapon slot cannot be empty.' };
+    }
+    if (weaponId !== null) {
+      if (!current.unlockedWeapons.includes(weaponId)) {
+        return { ok: false, error: 'Weapon is not unlocked yet.' };
+      }
+    }
+
+    const nextSlots: [WeaponId, WeaponId | null] = [
+      current.equippedWeapons[0],
+      current.equippedWeapons[1],
+    ];
+    if (slot === 0 && weaponId !== null) {
+      nextSlots[0] = weaponId;
+      if (nextSlots[1] === weaponId) {
+        nextSlots[1] = null;
+      }
+    } else if (slot === 1) {
+      nextSlots[1] = weaponId === nextSlots[0] ? null : weaponId;
+    }
+
+    const updated = this.saveProfile({
+      ...current,
+      equippedWeapons: nextSlots,
+    });
+    return { ok: true, profile: updated };
+  }
+
+  upgradeSurvivalTalent(
+    talentId: SurvivalTalentId,
+  ):
+    | { ok: true; profile: PlayerProfile; newLevel: number }
+    | { ok: false; error: string } {
+    const def = getSurvivalTalentById(talentId);
+    if (!def) {
+      return { ok: false, error: 'Unknown survival talent.' };
+    }
+    const current = this.getProfile();
+    const curLv = Math.max(0, current.talents[talentId] ?? 0);
+    if (curLv >= def.maxLevel) {
+      return { ok: false, error: `${def.name} is already maxed.` };
+    }
+    const nextTier = def.tiers[curLv];
+    if (!nextTier) {
+      return { ok: false, error: 'Talent tier unavailable.' };
+    }
+    if (current.level < nextTier.requiredAccountLevel) {
+      return {
+        ok: false,
+        error: `Requires Account Lv.${nextTier.requiredAccountLevel} for ${def.name} Lv.${nextTier.level}.`,
+      };
+    }
+    if (current.soulShards < nextTier.shardCost) {
+      return { ok: false, error: 'Not enough Soul Shards.' };
+    }
+    if (current.emeralds < nextTier.emeraldCost) {
+      return { ok: false, error: 'Not enough Emeralds.' };
+    }
+
+    const updated = this.saveProfile({
+      ...current,
+      soulShards: current.soulShards - nextTier.shardCost,
+      emeralds: current.emeralds - nextTier.emeraldCost,
+      talents: {
+        ...current.talents,
+        [talentId]: nextTier.level,
+      },
+    });
+    return { ok: true, profile: updated, newLevel: nextTier.level };
+  }
+
+  setCarryInEmeralds(
+    rawAmount: number,
+  ): { ok: true; profile: PlayerProfile; carryInEmeralds: number } | { ok: false; error: string } {
+    const current = this.getProfile();
+    const cap = getSmugglerPocketCap(current.talents, current.level);
+    if (cap <= 0) {
+      return {
+        ok: false,
+        error: 'Smuggler Pocket unlocks at Account Lv.5 to carry Emeralds into matches.',
+      };
+    }
+    const safeReq = Math.max(0, Math.floor(Number.isFinite(rawAmount) ? rawAmount : 0));
+    const maxAllowed = Math.min(cap, current.emeralds);
+    const clamped = Math.min(maxAllowed, safeReq);
+    const updated = this.saveProfile({
+      ...current,
+      carryInEmeralds: clamped,
+    });
+    return { ok: true, profile: updated, carryInEmeralds: clamped };
+  }
+
+  buyContraband(
+    contrabandId: ContrabandId,
+    autoEquip = true,
+  ): { ok: true; profile: PlayerProfile } | { ok: false; error: string } {
+    const def = getContrabandById(contrabandId);
+    if (!def) {
+      return { ok: false, error: 'Unknown Contraband item.' };
+    }
+    const current = this.getProfile();
+    if (current.emeralds < def.emeraldCost) {
+      return { ok: false, error: 'Not enough Emeralds.' };
+    }
+    const nextCount = (current.contrabandStash[contrabandId] ?? 0) + 1;
+    const updated = this.saveProfile({
+      ...current,
+      emeralds: current.emeralds - def.emeraldCost,
+      contrabandStash: {
+        ...current.contrabandStash,
+        [contrabandId]: nextCount,
+      },
+      equippedContraband:
+        autoEquip || current.equippedContraband === null
+          ? contrabandId
+          : current.equippedContraband,
+    });
+    return { ok: true, profile: updated };
+  }
+
+  equipContraband(
+    contrabandId: ContrabandId | null,
+  ): { ok: true; profile: PlayerProfile } | { ok: false; error: string } {
+    const current = this.getProfile();
+    if (contrabandId === null) {
+      return {
+        ok: true,
+        profile: this.saveProfile({ ...current, equippedContraband: null }),
+      };
+    }
+    if (!getContrabandById(contrabandId)) {
+      return { ok: false, error: 'Unknown Contraband item.' };
+    }
+    if ((current.contrabandStash[contrabandId] ?? 0) <= 0) {
+      return { ok: false, error: 'Out of stock. Purchase this Contraband with Emeralds first.' };
+    }
+    const updated = this.saveProfile({
+      ...current,
+      equippedContraband: contrabandId,
+    });
+    return { ok: true, profile: updated };
+  }
+
+  /**
+   * Consumes single-use launch items (Carry-In Emeralds + active Contraband) at match start
+   * and returns the authoritative launch loadout for GameEngine.startMatch().
+   */
+  consumeMatchLaunchLoadout(): MatchLaunchLoadout {
+    const current = this.getProfile();
+    const cap = getSmugglerPocketCap(current.talents, current.level);
+    const actualCarryIn = Math.max(
+      0,
+      Math.min(cap, current.emeralds, current.carryInEmeralds),
+    );
+
+    let activeContraband: ContrabandId | null = current.equippedContraband;
+    const nextStash: ContrabandStash = { ...current.contrabandStash };
+    if (activeContraband && (nextStash[activeContraband] ?? 0) > 0) {
+      nextStash[activeContraband] = Math.max(0, nextStash[activeContraband] - 1);
+    } else {
+      activeContraband = null;
+    }
+
+    const nextEquippedContraband =
+      activeContraband && nextStash[activeContraband] > 0 ? activeContraband : null;
+
+    if (actualCarryIn > 0 || activeContraband !== null) {
+      const nextEmeralds = Math.max(0, current.emeralds - actualCarryIn);
+      this.saveProfile({
+        ...current,
+        emeralds: nextEmeralds,
+        carryInEmeralds: Math.min(current.carryInEmeralds, cap, nextEmeralds),
+        contrabandStash: nextStash,
+        equippedContraband: nextEquippedContraband,
+      });
+    }
+
+    return {
+      weaponSlots: [
+        current.equippedWeapons[0],
+        current.secondWeaponSlotUnlocked ? current.equippedWeapons[1] : null,
+      ],
+      weaponLevels: { ...current.weaponLevels },
+      carryInEmeralds: actualCarryIn,
+      contraband: activeContraband,
+      talents: { ...current.talents },
+    };
+  }
+
+  // ============================================================================
+  // Blood Keys: Zero-Duplicate Vault (3 BK Crate, 5 BK Direct Buy, 4 BK Cosmetics Crate)
   // ============================================================================
 
   buyCardWithBloodKeys(
@@ -760,6 +1420,39 @@ export class AccountStorageService {
     return { ok: true, profile: updated, price };
   }
 
+  openContractVaultCrate(
+    rng: () => number = Math.random,
+  ): { ok: true; profile: PlayerProfile; result: GachaRollResult } | { ok: false; error: string } {
+    return this.openGachaCrate('blood', rng);
+  }
+
+  openCosmeticVaultCrate(
+    rng: () => number = Math.random,
+  ):
+    | { ok: true; profile: PlayerProfile; cosmetic: NightmareCosmeticDef; bloodKeyCost: number }
+    | { ok: false; error: string } {
+    const cost = BLOOD_VAULT_PRICES.COSMETIC_CRATE;
+    const current = this.getProfile();
+    const unowned = getUnownedVaultCosmetics(current.unlockedCosmeticIds);
+    if (unowned.length === 0) {
+      return { ok: false, error: 'All Nightmare Cosmetics are already unlocked!' };
+    }
+    if (current.bloodKeys < cost) {
+      return { ok: false, error: 'Not enough Blood Keys.' };
+    }
+    const idx = Math.min(
+      unowned.length - 1,
+      Math.floor(Math.max(0, Math.min(0.999999, rng())) * unowned.length),
+    );
+    const cosmetic = unowned[idx];
+    const updated = this.saveProfile({
+      ...current,
+      bloodKeys: current.bloodKeys - cost,
+      unlockedCosmeticIds: [...current.unlockedCosmeticIds, cosmetic.id],
+    });
+    return { ok: true, profile: updated, cosmetic, bloodKeyCost: cost };
+  }
+
   openGachaCrate(
     crateId: GachaCrateId,
     rng: () => number = Math.random,
@@ -769,6 +1462,10 @@ export class AccountStorageService {
       return { ok: false, error: 'Unknown Gacha Crate.' };
     }
     const current = this.getProfile();
+    const unowned = getUnownedVaultContracts(current.unlockedContractIds);
+    if (unowned.length === 0) {
+      return { ok: false, error: 'All Blood Key Vault contracts are already unlocked!' };
+    }
     if (current.bloodKeys < crate.bloodKeyCost) {
       return { ok: false, error: 'Not enough Blood Keys.' };
     }
@@ -777,12 +1474,162 @@ export class AccountStorageService {
     const updated = this.saveProfile({
       ...current,
       bloodKeys: current.bloodKeys - crate.bloodKeyCost,
-      soulShards: current.soulShards + result.duplicateSoulShards,
       unlockedContractIds: result.isDuplicate
         ? current.unlockedContractIds
         : [...current.unlockedContractIds, result.card.id],
     });
     return { ok: true, profile: updated, result };
+  }
+
+  // ============================================================================
+  // Daily Missions (15 Level-Gated Missions, 120 SS each, 1 reroll/day, Weekly Chest)
+  // ============================================================================
+
+  getDailyMissionsStatus(now: number = Date.now()): DailyMissionsState {
+    const current = this.getProfile();
+    const refreshed = refreshDailyMissionsState(
+      current.dailyMissions,
+      current.level,
+      now,
+      current.callsign,
+    );
+    if (
+      refreshed.dateKey !== current.dailyMissions.dateKey ||
+      refreshed.weekKey !== current.dailyMissions.weekKey ||
+      refreshed.missions.length !== current.dailyMissions.missions.length
+    ) {
+      const saved = this.saveProfile({ ...current, dailyMissions: refreshed });
+      return saved.dailyMissions;
+    }
+    return current.dailyMissions;
+  }
+
+  rerollDailyMission(
+    slotIdx: 0 | 1 | 2,
+    now: number = Date.now(),
+  ): { ok: true; profile: PlayerProfile; mission: ActiveDailyMissionState } | { ok: false; error: string } {
+    const current = this.getProfile();
+    const dm = refreshDailyMissionsState(
+      current.dailyMissions,
+      current.level,
+      now,
+      current.callsign,
+    );
+    if (dm.rerollsRemaining <= 0) {
+      return { ok: false, error: 'Daily free mission reroll already used today.' };
+    }
+    const targetSlot = dm.missions[slotIdx];
+    if (!targetSlot) {
+      return { ok: false, error: 'Invalid mission slot.' };
+    }
+    if (targetSlot.claimed) {
+      return { ok: false, error: 'Cannot reroll a claimed mission.' };
+    }
+
+    const activeIds = dm.missions.map((m) => m.missionId);
+    const eligibleOthers = getEligibleDailyMissions(current.level).filter(
+      (def) => !activeIds.includes(def.id),
+    );
+    if (eligibleOthers.length === 0) {
+      return { ok: false, error: 'No other level-eligible missions available to swap in.' };
+    }
+
+    const picked = pickDailyMissionsForLevel(
+      current.level,
+      dm.dateKey,
+      activeIds,
+      `${current.callsign}:reroll:${slotIdx}:${dm.rerollsRemaining}`,
+    )[0];
+    if (!picked) {
+      return { ok: false, error: 'Unable to pick a replacement mission.' };
+    }
+
+    const nextMissions = dm.missions.map((m, i) => (i === slotIdx ? picked : m));
+    const updated = this.saveProfile({
+      ...current,
+      dailyMissions: {
+        ...dm,
+        rerollsRemaining: dm.rerollsRemaining - 1,
+        missions: nextMissions,
+      },
+    });
+    return { ok: true, profile: updated, mission: picked };
+  }
+
+  claimDailyMission(
+    slotIdx: 0 | 1 | 2,
+    now: number = Date.now(),
+  ): { ok: true; profile: PlayerProfile; shardsAwarded: number } | { ok: false; error: string } {
+    const current = this.getProfile();
+    const dm = refreshDailyMissionsState(
+      current.dailyMissions,
+      current.level,
+      now,
+      current.callsign,
+    );
+    const slot = dm.missions[slotIdx];
+    if (!slot) {
+      return { ok: false, error: 'Invalid mission slot.' };
+    }
+    if (!slot.completed) {
+      return { ok: false, error: 'Mission is not completed yet.' };
+    }
+    if (slot.claimed) {
+      return { ok: false, error: 'Mission reward already claimed.' };
+    }
+    const def = getDailyMissionById(slot.missionId);
+    const reward = def?.shardReward ?? DAILY_MISSION_REWARD_SS;
+    const nextMissions = dm.missions.map((m, i) =>
+      i === slotIdx ? { ...m, claimed: true } : m,
+    );
+    const updated = this.saveProfile({
+      ...current,
+      soulShards: current.soulShards + reward,
+      dailyMissions: {
+        ...dm,
+        missions: nextMissions,
+      },
+    });
+    return { ok: true, profile: updated, shardsAwarded: reward };
+  }
+
+  claimWeeklyMissionChest(
+    now: number = Date.now(),
+  ):
+    | { ok: true; profile: PlayerProfile; soulShards: number; bloodKeys: number }
+    | { ok: false; error: string } {
+    const current = this.getProfile();
+    const dm = refreshDailyMissionsState(
+      current.dailyMissions,
+      current.level,
+      now,
+      current.callsign,
+    );
+    if (dm.weeklyChestClaimed) {
+      return { ok: false, error: 'Weekly Mission Chest already claimed this week.' };
+    }
+    if (dm.weeklyCompleted < WEEKLY_MISSION_CHEST_TARGET) {
+      return {
+        ok: false,
+        error: `Complete ${WEEKLY_MISSION_CHEST_TARGET - dm.weeklyCompleted} more missions for the Weekly Chest.`,
+      };
+    }
+
+    const updated = this.saveProfile({
+      ...current,
+      soulShards: current.soulShards + WEEKLY_MISSION_CHEST_REWARD.soulShards,
+      bloodKeys: current.bloodKeys + WEEKLY_MISSION_CHEST_REWARD.bloodKeys,
+      dailyMissions: {
+        ...dm,
+        weeklyChestClaimed: true,
+      },
+    });
+    return {
+      ok: true,
+      profile: updated,
+      soulShards: WEEKLY_MISSION_CHEST_REWARD.soulShards,
+      bloodKeys: WEEKLY_MISSION_CHEST_REWARD.bloodKeys,
+    };
   }
 
   // ============================================================================
@@ -954,7 +1801,7 @@ export class AccountStorageService {
   }
 
   // ============================================================================
-  // Emeralds: Menu Black Market Conversions, Permanent Gear & Extraction
+  // Emeralds: Menu Exchange (1E->40 SS, 4E->1 BK), Gear & Extraction
   // ============================================================================
 
   convertEmeralds(
@@ -999,6 +1846,9 @@ export class AccountStorageService {
       nextLevel = normalized.level;
       nextXp = normalized.xp;
       nextNightmareXp = current.nightmareXp + rewardAmount;
+      const lvRewards = getLevelUpRewards(current.level, nextLevel);
+      nextSoulShards += lvRewards.soulShards;
+      nextBloodKeys += lvRewards.bloodKeys;
     }
 
     const updated = this.saveProfile({
@@ -1275,6 +2125,64 @@ export class AccountStorageService {
     return { offeringId, profile: updated };
   }
 
+  private applyMatchProgressToDailyMissions(
+    currentMissions: DailyMissionsState,
+    accountLevelBeforeMatch: number,
+    result: MatchEndResult,
+    emeraldsBankedOnWin: number,
+    now: number,
+    seedSalt: string,
+  ): DailyMissionsState {
+    const dm = refreshDailyMissionsState(currentMissions, accountLevelBeforeMatch, now, seedSalt);
+    const ext = result.stats as ExtendedMatchStats;
+    const matchTimeSec = Math.max(0, Math.floor(result.stats.time ?? 0));
+
+    const deltas: Record<string, number> = {
+      survive_2m_matches: matchTimeSec >= 120 ? 1 : 0,
+      bed_cash_earned: Math.max(0, Math.floor(ext.bedCashEarned ?? 0)),
+      door_upgrades: Math.max(0, Math.floor(ext.doorUpgrades ?? 0)),
+      boss_damage: Math.max(0, Math.round(ext.bossDmg ?? 0)),
+      wins: result.won ? 1 : 0,
+      forest_crates_broken: Math.max(
+        0,
+        Math.floor(ext.forestCratesBroken ?? ext.cratesLooted ?? 0),
+      ),
+      shrines_lit: Math.max(0, Math.floor(ext.shrinesLit ?? 0)),
+      z1_zombies_killed: Math.max(0, Math.floor(ext.z1ZombiesKilled ?? 0)),
+      handheld_kills: Math.max(0, Math.floor(ext.handheldKills ?? 0)),
+      emeralds_extracted_win: result.won ? Math.max(0, Math.floor(emeraldsBankedOnWin)) : 0,
+      bm_items_used: Math.max(0, Math.floor(ext.bmItemsUsed ?? 0)),
+      boss_kills: ext.bossKilled ? 1 : 0,
+      emerald_stalkers_killed: Math.max(0, Math.floor(ext.emeraldStalkersKilled ?? 0)),
+      night3_raid_survived: ext.night3RaidSurvived ? 1 : 0,
+      zone2_monsters_killed: Math.max(0, Math.floor(ext.zone2MonstersKilled ?? 0)),
+    };
+
+    let weeklyCompleted = dm.weeklyCompleted;
+    const nextMissions = dm.missions.map((slot) => {
+      const def = getDailyMissionById(slot.missionId);
+      if (!def || slot.completed) return slot;
+      const gain = deltas[def.metric] ?? 0;
+      if (gain <= 0) return slot;
+      const nextProgress = Math.min(slot.target, slot.progress + gain);
+      const justCompleted = nextProgress >= slot.target;
+      if (justCompleted) {
+        weeklyCompleted += 1;
+      }
+      return {
+        ...slot,
+        progress: nextProgress,
+        completed: justCompleted,
+      };
+    });
+
+    return {
+      ...dm,
+      missions: nextMissions,
+      weeklyCompleted,
+    };
+  }
+
   recordMatchResult(
     result: MatchEndResult,
     riskStats?: Partial<MatchRiskStats>,
@@ -1283,6 +2191,7 @@ export class AccountStorageService {
     summary: MatchXpSummary;
     metaRewards: PostMatchMetaSummary;
   } {
+    const now = Date.now();
     const current = this.getProfile();
     const beforeLevel = current.level;
     const beforeXp = current.xp;
@@ -1297,6 +2206,8 @@ export class AccountStorageService {
     const afterXpRequired = getXpForNextLevel(afterLevel);
     const afterRankTitle = getRankTitle(afterLevel);
 
+    const levelUpRewards = getLevelUpRewards(beforeLevel, afterLevel);
+
     const winStreakBefore = current.winStreak;
     const winStreakAfter = result.won ? winStreakBefore + 1 : 0;
     const restorableWinStreak = result.won ? 0 : winStreakBefore;
@@ -1307,25 +2218,45 @@ export class AccountStorageService {
       won: result.won,
       matchEmeralds: resolvedRisk.matchEmeralds ?? 0,
       lootedSoulShards: resolvedRisk.lootedSoulShards ?? 0,
+      carriedInEmeralds: resolvedRisk.carriedInEmeralds ?? 0,
+      lootedEmeralds: resolvedRisk.emeraldsLooted,
+      safePouchActive: resolvedRisk.safePouchActive,
     });
+
     const shardReward = calculateSoulShardsReward({
       survivalTimeSec: result.stats.time ?? 0,
       won: result.won,
       role: result.role,
       winStreak: winStreakAfter,
+      bossKilled: resolvedRisk.bossKilled,
       ...resolvedRisk,
       lootedSoulShards: extraction.soulShardsPersisted,
     });
-    const bloodKeysEarned = calculateBloodKeysReward(result.won, result.role);
-    const nightmareXpEarned = calculateNightmareXpReward(result, winStreakAfter);
 
+    const bkBreakdown = calculateBloodKeyMatchBreakdown({
+      won: result.won,
+      role: result.role,
+      bossKilled: resolvedRisk.bossKilled,
+      miniBossKilled: resolvedRisk.miniBossKilled,
+      winsWithoutBossKillBefore: current.winsWithoutBossKill,
+    });
+
+    const totalSoulShardsEarned = shardReward.totalShards + levelUpRewards.soulShards;
+    const totalBloodKeysEarned = bkBreakdown.totalFromMatch + levelUpRewards.bloodKeys;
+    const alreadyCreditedBk = Math.min(
+      bkBreakdown.fromMiniBossKill,
+      resolvedRisk.bloodKeysAlreadyCredited ?? 0,
+    );
+    const bloodKeysToAdd = Math.max(0, totalBloodKeysEarned - alreadyCreditedBk);
+
+    const nightmareXpEarned = calculateNightmareXpReward(result, winStreakAfter);
     const beforeNightmare = getNightmareProgress(current.nightmareXp);
     const nextNightmareXp = current.nightmareXp + nightmareXpEarned;
     const afterNightmare = getNightmareProgress(nextNightmareXp);
 
-    const milestoneCosmetics = getUnlockedCosmeticsForLevel(afterNightmare.level).map(
-      (c) => c.id,
-    );
+    const milestoneCosmetics = getUnlockedCosmeticsForLevel(
+      Math.max(afterLevel, afterNightmare.level),
+    ).map((c) => c.id);
     const existingCosmetics = new Set(current.unlockedCosmeticIds);
     const newlyUnlockedCosmeticIds = milestoneCosmetics.filter(
       (id) => !existingCosmetics.has(id),
@@ -1334,14 +2265,29 @@ export class AccountStorageService {
       new Set([...current.unlockedCosmeticIds, ...milestoneCosmetics]),
     );
 
+    const milestoneGrants = applyMilestoneAutoGrants(
+      afterLevel,
+      current.unlockedContractIds,
+      current.grantedContractMilestones,
+    );
+
+    const nextDailyMissions = this.applyMatchProgressToDailyMissions(
+      current.dailyMissions,
+      beforeLevel,
+      result,
+      result.won ? extraction.emeraldsBanked : 0,
+      now,
+      current.callsign,
+    );
+
     const matchTimeSec = Math.max(0, Math.floor(result.stats.time ?? 0));
     const nights = Math.max(0, Math.floor(result.stats.nightsSurvived ?? 0));
     const zombies = Math.max(0, Math.floor(result.stats.zombiesKilled ?? 0));
     const dmg = Math.max(0, Math.round(result.stats.dmg ?? 0));
 
     const lastMatchRewards: LastMatchRewardSnapshot = {
-      soulShards: shardReward.totalShards,
-      bloodKeys: bloodKeysEarned,
+      soulShards: totalSoulShardsEarned,
+      bloodKeys: totalBloodKeysEarned,
       nightmareXp: nightmareXpEarned,
       xp: totalXp,
       emeraldsBanked: extraction.emeraldsBanked,
@@ -1355,13 +2301,17 @@ export class AccountStorageService {
       ...current,
       level: afterLevel,
       xp: afterXp,
-      soulShards: current.soulShards + shardReward.totalShards,
-      bloodKeys: current.bloodKeys + bloodKeysEarned,
+      soulShards: current.soulShards + totalSoulShardsEarned,
+      bloodKeys: current.bloodKeys + bloodKeysToAdd,
       emeralds: current.emeralds + extraction.emeraldsBanked,
       nightmareXp: nextNightmareXp,
       winStreak: winStreakAfter,
       restorableWinStreak,
+      winsWithoutBossKill: bkBreakdown.nextWinsWithoutBossKill,
+      unlockedContractIds: milestoneGrants.unlockedContractIds,
+      grantedContractMilestones: milestoneGrants.grantedMilestones,
       unlockedCosmeticIds,
+      dailyMissions: nextDailyMissions,
       lastMatchRewards,
       stats: {
         matchesPlayed: current.stats.matchesPlayed + 1,
@@ -1390,23 +2340,27 @@ export class AccountStorageService {
     };
 
     const metaRewards: PostMatchMetaSummary = {
-      soulShardsEarned: shardReward.totalShards,
+      soulShardsEarned: totalSoulShardsEarned,
       shardBreakdown: shardReward.items,
-      bloodKeysEarned,
+      levelUpSoulShards: levelUpRewards.soulShards,
+      bloodKeysEarned: totalBloodKeysEarned,
+      levelUpBloodKeys: levelUpRewards.bloodKeys,
       emeraldsBanked: extraction.emeraldsBanked,
       emeraldsLost: extraction.emeraldsLost,
+      emeraldsSavedBySafePouch: extraction.emeraldsSavedBySafePouch,
       lootedSoulShardsPersisted: extraction.soulShardsPersisted,
       nightmareXpEarned,
       beforeNightmare,
       afterNightmare,
       newlyUnlockedCosmeticIds,
+      newlyAutoGrantedContractIds: milestoneGrants.newlyGrantedIds,
       winStreakBefore,
       winStreakAfter,
       bounty,
       canKeepStreak: !result.won && winStreakBefore > 0,
       canDoubleRewards:
-        shardReward.totalShards > 0 ||
-        bloodKeysEarned > 0 ||
+        totalSoulShardsEarned > 0 ||
+        totalBloodKeysEarned > 0 ||
         nightmareXpEarned > 0 ||
         totalXp > 0,
     };
@@ -1477,11 +2431,12 @@ export class AccountStorageService {
       current.level,
       current.xp + last.xp,
     );
+    const lvRewards = getLevelUpRewards(current.level, nextLevel);
     const nextNightmareXp = current.nightmareXp + last.nightmareXp;
     const afterNightmare = getNightmareProgress(nextNightmareXp);
-    const milestoneCosmetics = getUnlockedCosmeticsForLevel(afterNightmare.level).map(
-      (c) => c.id,
-    );
+    const milestoneCosmetics = getUnlockedCosmeticsForLevel(
+      Math.max(nextLevel, afterNightmare.level),
+    ).map((c) => c.id);
     const existingCosmetics = new Set(current.unlockedCosmeticIds);
     const newlyUnlockedCosmeticIds = milestoneCosmetics.filter(
       (id) => !existingCosmetics.has(id),
@@ -1494,8 +2449,8 @@ export class AccountStorageService {
       ...current,
       level: nextLevel,
       xp: nextXp,
-      soulShards: current.soulShards + last.soulShards,
-      bloodKeys: current.bloodKeys + last.bloodKeys,
+      soulShards: current.soulShards + last.soulShards + lvRewards.soulShards,
+      bloodKeys: current.bloodKeys + last.bloodKeys + lvRewards.bloodKeys,
       nightmareXp: nextNightmareXp,
       unlockedCosmeticIds,
       lastMatchRewards: {
@@ -1542,7 +2497,7 @@ export class AccountStorageService {
 
   exportSaveCode(profile: PlayerProfile = this.getProfile()): string {
     const compact = {
-      v: 1,
+      v: CURRENT_SAVE_VERSION,
       c: profile.callsign,
       a: profile.avatarId,
       l: profile.level,
@@ -1561,9 +2516,20 @@ export class AccountStorageService {
         em: profile.emeralds,
         nx: profile.nightmareXp,
         ws: profile.winStreak,
+        wwbk: profile.winsWithoutBossKill,
         ru: profile.roomUpgrades,
         ug: profile.unlockedGearIds,
         eg: profile.equippedGear,
+        uw: profile.unlockedWeapons,
+        wl: profile.weaponLevels,
+        sws: profile.secondWeaponSlotUnlocked,
+        ew: profile.equippedWeapons,
+        cie: profile.carryInEmeralds,
+        tl: profile.talents,
+        cs: profile.contrabandStash,
+        econt: profile.equippedContraband,
+        gcm: profile.grantedContractMilestones,
+        dm: profile.dailyMissions,
         da: profile.dailyAdShards,
         uc: profile.unlockedContractIds,
         ul: profile.unlockedLoadoutIds,
@@ -1596,16 +2562,22 @@ export class AccountStorageService {
         return { ok: false, error: 'Invalid save code format.' };
       }
 
-      // Support both compact export format and full profile JSON
       let candidate: unknown = parsed;
-      if (parsed.v === 1 && Array.isArray(parsed.s) && parsed.s.length >= 6) {
+      const compactVersion =
+        typeof parsed.v === 'number' && Number.isFinite(parsed.v) ? parsed.v : 0;
+      if (
+        (compactVersion === 1 || compactVersion === CURRENT_SAVE_VERSION) &&
+        Array.isArray(parsed.s) &&
+        parsed.s.length >= 6
+      ) {
         const s = parsed.s as unknown[];
         const m =
           parsed.m && typeof parsed.m === 'object'
             ? (parsed.m as Record<string, unknown>)
             : null;
         candidate = {
-          version: 1,
+          version: compactVersion,
+          saveVersion: compactVersion,
           callsign: parsed.c,
           avatarId: parsed.a,
           level: parsed.l,
@@ -1625,9 +2597,20 @@ export class AccountStorageService {
                 emeralds: m.em,
                 nightmareXp: m.nx,
                 winStreak: m.ws,
+                winsWithoutBossKill: m.wwbk,
                 roomUpgrades: m.ru,
                 unlockedGearIds: m.ug,
                 equippedGear: m.eg,
+                unlockedWeapons: m.uw,
+                weaponLevels: m.wl,
+                secondWeaponSlotUnlocked: m.sws,
+                equippedWeapons: m.ew,
+                carryInEmeralds: m.cie,
+                talents: m.tl,
+                contrabandStash: m.cs,
+                equippedContraband: m.econt,
+                grantedContractMilestones: m.gcm,
+                dailyMissions: m.dm,
                 dailyAdShards: m.da,
                 unlockedContractIds: m.uc,
                 unlockedLoadoutIds: m.ul,
@@ -1639,7 +2622,10 @@ export class AccountStorageService {
               }
             : {}),
         };
-      } else if (parsed.version !== 1 || typeof parsed.callsign !== 'string') {
+      } else if (
+        (parsed.version !== 1 && parsed.version !== CURRENT_SAVE_VERSION) ||
+        typeof parsed.callsign !== 'string'
+      ) {
         return { ok: false, error: 'Unrecognized save code.' };
       }
 
@@ -1663,7 +2649,7 @@ export class AccountStorageService {
     const current = this.getProfile();
     const targetLevel = Math.max(
       1,
-      Math.min(30, Math.round(Number.isFinite(rawLevel) ? rawLevel : 1)),
+      Math.min(MAX_ACCOUNT_LEVEL, Math.round(Number.isFinite(rawLevel) ? rawLevel : 1)),
     );
 
     let targetNightmareXp = 0;

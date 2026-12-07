@@ -3,9 +3,10 @@ import { Config } from './config';
 import { GameEngine, SHRINE_LIGHT_RADIUS } from './engine';
 import { GridNav } from './nav';
 import {
-  drawBloodBaitVfx, drawHorrorScreenOverlays, drawMonsterAfterimages,
-  drawMonsterAuras, drawMonsterFallbackPrepLabel, drawRoomOverlays,
-  drawScreenEdgeSosIndicators, drawSummoningCircleVfx, drawVirtualJoystick,
+  drawBlackMarketWorldVfx, drawBloodBaitVfx, drawHorrorScreenOverlays, drawMonsterAfterimages,
+  drawMonsterAuras, drawMonsterFallbackPrepLabel, drawNewWeaponVfx, drawRoomOverlays,
+  drawScreenEdgeSosIndicators, drawStatusScreenVignettes, drawSummoningCircleVfx,
+  drawVirtualJoystick, drawZone2AcidPools, drawZone2Monsters,
   isCircleInFrustum, isRectInFrustum, type CameraFrustum,
 } from './rendererVfx';
 import { WorldTerrainCache } from './rendererWorld';
@@ -455,6 +456,9 @@ export class Renderer25D {
     this.drawFloorAndWalls(ctx, f);
     this.engine.hellZone.renderFloor(ctx, f, this.engine.time);
     this.drawMonsterBloodTrail(ctx, f);
+    if (this.engine.mireAcidPools.length > 0) {
+      drawZone2AcidPools(ctx, this.engine.mireAcidPools, this.engine.time, f);
+    }
     this.drawMonsterVisionCone(ctx, f);
     drawSummoningCircleVfx(ctx, this.engine.time, this.engine.mode, this.engine.phase, this.engine.phaseTimer, f);
     drawRoomOverlays(ctx, this.engine.rooms, this.engine.time, this.engine.mode, this.engine.playerRole, pSurv, this.engine.selectedDrawerTarget, this.engine.previewBuildKind, f);
@@ -462,9 +466,26 @@ export class Renderer25D {
     this.drawWoods(ctx, f);
     this.drawRooms(ctx, f);
     this.drawSupplyDropAndRuinLoot(ctx, f);
+    drawBlackMarketWorldVfx(
+      ctx,
+      this.engine.activeBloodGrenades,
+      this.engine.activeBearTraps,
+      this.engine.activeFlares,
+      this.engine.activeSoundDecoys,
+      this.engine.zombies,
+      this.engine.monster,
+      this.engine.time,
+      f,
+    );
     this.drawZombies(ctx, f);
+    if (this.engine.zone2Monsters.length > 0) {
+      drawZone2Monsters(ctx, this.engine.zone2Monsters, this.engine.time, f, (wx, wy) =>
+        this.isEntityInClearVision(wx, wy, pSurv),
+      );
+    }
     this.engine.hellZone.renderEntities(ctx, f, this.engine.time, this.engine.monster);
     this.drawCharacters(ctx, f);
+    drawNewWeaponVfx(ctx, this.engine.survivors, this.engine.zombies, this.engine.monster, this.engine.time, f);
     this.drawEnhancedCombatFX(ctx, f);
     if (this.engine.bloodBaitOrbs.length > 0 || (this.engine.bloodBait.roomId !== null && this.engine.bloodBait.timer > 0)) {
       drawBloodBaitVfx(ctx, this.engine.time, this.engine.rooms, this.engine.bloodBaitOrbs, this.engine.bloodBait, f);
@@ -475,6 +496,7 @@ export class Renderer25D {
     this.drawBlackoutOverlay(ctx, pSurv, shkX, shkY);
     this.drawDarknessGlowingEyes(ctx, f, pSurv, shkX, shkY);
     this.drawBloodMoonOverlay(ctx);
+    drawStatusScreenVignettes(ctx, pSurv, this.engine.time);
     if (this.engine.perfectDodgeFlash > 0.01) {
       const pf = Math.min(1, this.engine.perfectDodgeFlash);
       const vw = Config.VIEW_W;
@@ -506,6 +528,11 @@ export class Renderer25D {
   private isEntityInClearVision(wx: number, wy: number, pSurv: Survivor | null): boolean {
     if (!this.isDarknessActive()) return true;
     if (!pSurv || !pSurv.alive) return true;
+    if ((pSurv.allSeeingPulseT ?? 0) > 0) return true;
+    for (let i = 0; i < this.engine.activeFlares.length; i++) {
+      const fl = this.engine.activeFlares[i];
+      if (Math.hypot(wx - fl.x, wy - fl.y) <= fl.radius) return true;
+    }
     const hasNightOwl = accountStorageService.getProfile().equippedSurvivorPerk === 'night_owl';
     return isEnemyInClearVisionHalo(wx, wy, pSurv.x, pSurv.y, hasNightOwl, this.engine.forestShrines);
   }
@@ -848,6 +875,10 @@ export class Renderer25D {
       const raid = raidMap.get(z.id);
       const isRaid = Boolean(raid);
       const isBrute = (z.archetype ?? raid?.archetype) === 'brute';
+      const isEmerald = Boolean(
+        (z as { isEmeraldStalker?: boolean; glowingGreenVeins?: boolean }).isEmeraldStalker ||
+          (z as { glowingGreenVeins?: boolean }).glowingGreenVeins,
+      );
       const r = z.radius;
       const isWindup = z.atkPhase === 'windup';
       const isStrike = z.atkPhase === 'strike';
@@ -1172,10 +1203,10 @@ export class Renderer25D {
         ctx.ellipse(-footOff, r * 0.42, 3.1, 1.9, 0, 0, TWO_PI);
         ctx.fill();
 
-        // Lean tapered predator torso (dark woodland moss-slate)
-        ctx.fillStyle = isHit ? '#ffffff' : isRaid ? '#3f6212' : '#1e293b';
-        ctx.strokeStyle = isRaid ? '#fb7185' : '#090d16';
-        ctx.lineWidth = 1.2;
+        // Lean tapered predator torso (dark woodland moss-slate; Emerald Stalker wears obsidian-jade shell)
+        ctx.fillStyle = isHit ? '#ffffff' : isEmerald ? '#064e3b' : isRaid ? '#3f6212' : '#1e293b';
+        ctx.strokeStyle = isEmerald ? '#34d399' : isRaid ? '#fb7185' : '#090d16';
+        ctx.lineWidth = isEmerald ? 1.6 : 1.2;
         ctx.beginPath();
         ctx.moveTo(-r * 0.72, -r * 0.62);
         ctx.quadraticCurveTo(r * 0.1, -r * 0.98, r * 0.56, -r * 0.58);
@@ -1185,12 +1216,31 @@ export class Renderer25D {
         ctx.fill();
         ctx.stroke();
 
-        // Pale gaunt spine ridge
-        ctx.fillStyle = isHit ? '#e2e8f0' : '#4d7c0f';
-        ctx.fillRect(-r * 0.48, -1.6, r * 0.68, 3.2);
+        // Pale gaunt spine ridge (or glowing neon-green veins for Emerald Stalker!)
+        if (isEmerald && !isHit) {
+          ctx.strokeStyle = pulse > 0.5 ? '#6ee7b7' : '#34d399';
+          ctx.lineWidth = 1.6;
+          ctx.beginPath();
+          // Central glowing spine vein
+          ctx.moveTo(-r * 0.62, 0);
+          ctx.lineTo(r * 0.42, 0);
+          // Branching rib veins across torso & shoulders
+          ctx.moveTo(-r * 0.25, 0);
+          ctx.lineTo(r * 0.15, -r * 0.64);
+          ctx.moveTo(-r * 0.25, 0);
+          ctx.lineTo(r * 0.15, r * 0.64);
+          ctx.moveTo(r * 0.08, 0);
+          ctx.lineTo(r * 0.42, -r * 0.44);
+          ctx.moveTo(r * 0.08, 0);
+          ctx.lineTo(r * 0.42, r * 0.44);
+          ctx.stroke();
+        } else {
+          ctx.fillStyle = isHit ? '#e2e8f0' : '#4d7c0f';
+          ctx.fillRect(-r * 0.48, -1.6, r * 0.68, 3.2);
+        }
 
         // Swept left bone-claw
-        ctx.fillStyle = isHit ? '#ffffff' : '#84cc16';
+        ctx.fillStyle = isHit ? '#ffffff' : isEmerald ? '#10b981' : '#84cc16';
         ctx.strokeStyle = '#090d16';
         ctx.lineWidth = 1;
         ctx.beginPath();
@@ -1241,9 +1291,9 @@ export class Renderer25D {
         }
         ctx.restore();
 
-        // Forward-jutting sleek skull + glowing yellow predator eyes
-        ctx.fillStyle = isHit ? '#ffffff' : '#84cc16';
-        ctx.strokeStyle = '#090d16';
+        // Forward-jutting sleek skull + glowing predator eyes
+        ctx.fillStyle = isHit ? '#ffffff' : isEmerald ? '#10b981' : '#84cc16';
+        ctx.strokeStyle = isEmerald ? '#6ee7b7' : '#090d16';
         ctx.lineWidth = 1.15;
         ctx.beginPath();
         ctx.ellipse(r * 0.24, 0, r * 0.56, r * 0.46, 0, 0, TWO_PI);
@@ -1256,7 +1306,13 @@ export class Renderer25D {
         ctx.fill();
 
         // Piercing glowing predator sight-eyes + forward ocular glint (Sight-Only, Deaf)
-        ctx.fillStyle = isWindup ? '#ff1744' : z.ambushActive ? '#fde047' : '#bef264';
+        ctx.fillStyle = isWindup
+          ? '#ff1744'
+          : isEmerald
+            ? '#6ee7b7'
+            : z.ambushActive
+              ? '#fde047'
+              : '#bef264';
         ctx.beginPath();
         ctx.ellipse(r * 0.56, -r * 0.20, isWindup ? 2.3 : 1.9, 1.35, -0.22, 0, TWO_PI);
         ctx.ellipse(r * 0.56, r * 0.20, isWindup ? 2.3 : 1.9, 1.35, 0.22, 0, TWO_PI);
@@ -1294,11 +1350,24 @@ export class Renderer25D {
         ctx,
         zx,
         zy - r - 8,
-        isBrute ? 30 : 20,
+        isBrute ? 30 : isEmerald ? 26 : 20,
         z.hp / Math.max(1, z.maxHp),
-        isBrute ? '#f97316' : isRaid ? '#fb923c' : '#84cc16',
+        isBrute ? '#f97316' : isEmerald ? '#10b981' : isRaid ? '#fb923c' : '#84cc16',
       );
-      if (isBrute) {
+      if (isEmerald) {
+        const ey = zy - r - 14;
+        ctx.fillStyle = '#34d399';
+        ctx.strokeStyle = '#d1fae5';
+        ctx.lineWidth = 0.85;
+        ctx.beginPath();
+        ctx.moveTo(zx, ey - 3.6);
+        ctx.lineTo(zx + 3.2, ey);
+        ctx.lineTo(zx, ey + 3.6);
+        ctx.lineTo(zx - 3.2, ey);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+      } else if (isBrute) {
         ctx.fillStyle = '#94a3b8';
         ctx.strokeStyle = '#090d16';
         ctx.lineWidth = 0.8;
@@ -1737,12 +1806,14 @@ export class Renderer25D {
         ? (pSurv.y - this.cam.y + shkY) * this.cam.zoom + Config.VIEW_H / 2
         : Config.VIEW_H / 2;
 
+    const lanternShrinkActive = Boolean(pSurv && (pSurv.lanternVisionShrinkT ?? 0) > 0.01);
+    const effectiveOuterRadius = lanternShrinkActive ? vis.outerRadius * 0.62 : vis.outerRadius;
     const maxA = Math.min(MAX_SHADOW_OVERLAY_ALPHA, vis.maxAlpha);
 
     ctx.save();
     // Soft radial personal vision halo illumination around the survivor (pre-baked stamp)
     if (pSurv && pSurv.alive) {
-      const glowR = vis.outerRadius * 1.15;
+      const glowR = effectiveOuterRadius * 1.15;
       const glowStamp = vis.isBlackout ? stamps.visionGlowBlackout : stamps.visionGlowNight;
       ctx.drawImage(glowStamp, px - glowR, py - glowR, glowR * 2, glowR * 2);
     }
@@ -1758,10 +1829,19 @@ export class Renderer25D {
     dCtx.fillRect(0, 0, bw, bh);
 
     dCtx.globalCompositeOperation = 'destination-out';
-    const cutR = vis.outerRadius * 2.0 * bufScale;
+    const cutR = effectiveOuterRadius * 2.0 * bufScale;
     const bpx = px * bufScale;
     const bpy = py * bufScale;
     dCtx.drawImage(stamps.visionCutout, bpx - cutR, bpy - cutR, cutR * 2, cutR * 2);
+
+    // Cut active Black Market Flares cleanly out of the darkness mask (pre-baked stamp)
+    for (let fi = 0; fi < this.engine.activeFlares.length; fi++) {
+      const fl = this.engine.activeFlares[fi];
+      const fx = ((fl.x - this.cam.x + shkX) * this.cam.zoom + Config.VIEW_W / 2) * bufScale;
+      const fy = ((fl.y - this.cam.y + shkY) * this.cam.zoom + Config.VIEW_H / 2) * bufScale;
+      const fr = fl.radius * 1.85 * this.cam.zoom * bufScale;
+      dCtx.drawImage(stamps.visionCutout, fx - fr, fy - fr, fr * 2, fr * 2);
+    }
     dCtx.globalCompositeOperation = 'source-over';
 
     ctx.globalAlpha = maxA;
@@ -1820,6 +1900,19 @@ export class Renderer25D {
         shrinePassActive = true;
       }
       ctx.drawImage(stamps.shrineLight, sx - sr, sy - sr, sr * 2, sr * 2);
+    }
+    for (let i = 0; i < this.engine.activeFlares.length; i++) {
+      const fl = this.engine.activeFlares[i];
+      const fx = (fl.x - this.cam.x + shkX) * this.cam.zoom + Config.VIEW_W / 2;
+      const fy = (fl.y - this.cam.y + shkY) * this.cam.zoom + Config.VIEW_H / 2;
+      const fr = fl.radius * this.cam.zoom;
+      if (fx + fr < 0 || fx - fr > Config.VIEW_W || fy + fr < 0 || fy - fr > Config.VIEW_H) continue;
+      if (!shrinePassActive) {
+        ctx.save();
+        ctx.globalCompositeOperation = 'lighter';
+        shrinePassActive = true;
+      }
+      ctx.drawImage(stamps.shrineLight, fx - fr, fy - fr, fr * 2, fr * 2);
     }
     if (shrinePassActive) {
       ctx.restore();
@@ -1884,22 +1977,69 @@ export class Renderer25D {
       const e2x = zx + lx * cos - ly * sin;
       const e2y = zy + lx * sin + ly * cos;
 
-      ctx.fillStyle = 'rgba(234, 179, 8, 0.22)';
+      const isEmerald = Boolean(
+        (z as { isEmeraldStalker?: boolean; glowingGreenVeins?: boolean }).isEmeraldStalker ||
+          (z as { glowingGreenVeins?: boolean }).glowingGreenVeins,
+      );
+      ctx.fillStyle = isEmerald ? 'rgba(16, 185, 129, 0.34)' : 'rgba(234, 179, 8, 0.22)';
       ctx.beginPath();
-      ctx.arc(e1x, e1y, 3.3, 0, TWO_PI);
-      ctx.arc(e2x, e2y, 3.3, 0, TWO_PI);
+      ctx.arc(e1x, e1y, isEmerald ? 4.1 : 3.3, 0, TWO_PI);
+      ctx.arc(e2x, e2y, isEmerald ? 4.1 : 3.3, 0, TWO_PI);
       ctx.fill();
 
-      ctx.fillStyle = 'rgba(250, 204, 21, 0.8)';
+      ctx.fillStyle = isEmerald ? 'rgba(52, 211, 153, 0.92)' : 'rgba(250, 204, 21, 0.8)';
       ctx.beginPath();
-      ctx.arc(e1x, e1y, 1.45, 0, TWO_PI);
-      ctx.arc(e2x, e2y, 1.45, 0, TWO_PI);
+      ctx.arc(e1x, e1y, isEmerald ? 1.7 : 1.45, 0, TWO_PI);
+      ctx.arc(e2x, e2y, isEmerald ? 1.7 : 1.45, 0, TWO_PI);
       ctx.fill();
 
-      ctx.fillStyle = 'rgba(254, 249, 195, 0.72)';
+      ctx.fillStyle = isEmerald ? 'rgba(209, 250, 229, 0.85)' : 'rgba(254, 249, 195, 0.72)';
       ctx.beginPath();
       ctx.arc(e1x + cos * 0.25, e1y + sin * 0.25, 0.65, 0, TWO_PI);
       ctx.arc(e2x + cos * 0.25, e2y + sin * 0.25, 0.65, 0, TWO_PI);
+      ctx.fill();
+    }
+
+    // 1b. Zone 2 Deep Forest monsters outside clear vision -> eerie thematic glowing eyes
+    const z2List = this.engine.zone2Monsters;
+    for (let i = 0; i < z2List.length; i++) {
+      const zm = z2List[i];
+      if (!zm.alive || !isCircleInFrustum(zm.x, zm.y, zm.radius + 24, f)) continue;
+      if (this.isEntityInClearVision(zm.x, zm.y, pSurv)) continue;
+      const headAng = zm.telegraphAngle || (zm.facing >= 0 ? 0 : Math.PI);
+      const cos = Math.cos(headAng);
+      const sin = Math.sin(headAng);
+      const lx = zm.radius * 0.45;
+      const ly = zm.radius * 0.22;
+      const e1x = zm.x + lx * cos + ly * sin;
+      const e1y = zm.y + lx * sin - ly * cos;
+      const e2x = zm.x + lx * cos - ly * sin;
+      const e2y = zm.y + lx * sin + ly * cos;
+      const eyeGlow =
+        zm.kind === 'lantern_wraith'
+          ? 'rgba(192, 132, 252, 0.48)'
+          : zm.kind === 'mire_spitter'
+            ? 'rgba(163, 230, 53, 0.42)'
+            : zm.kind === 'iron_butcher'
+              ? 'rgba(251, 146, 60, 0.42)'
+              : 'rgba(244, 63, 94, 0.48)';
+      const eyeCore =
+        zm.kind === 'lantern_wraith'
+          ? '#e879f9'
+          : zm.kind === 'mire_spitter'
+            ? '#bef264'
+            : zm.kind === 'iron_butcher'
+              ? '#fb923c'
+              : '#ff1744';
+      ctx.fillStyle = eyeGlow;
+      ctx.beginPath();
+      ctx.arc(e1x, e1y, zm.isMiniBoss ? 6.2 : 4.2, 0, TWO_PI);
+      ctx.arc(e2x, e2y, zm.isMiniBoss ? 6.2 : 4.2, 0, TWO_PI);
+      ctx.fill();
+      ctx.fillStyle = eyeCore;
+      ctx.beginPath();
+      ctx.arc(e1x, e1y, zm.isMiniBoss ? 2.6 : 1.8, 0, TWO_PI);
+      ctx.arc(e2x, e2y, zm.isMiniBoss ? 2.6 : 1.8, 0, TWO_PI);
       ctx.fill();
     }
 
@@ -2456,25 +2596,38 @@ export class Renderer25D {
   private drawMonsterBloodTrail(ctx: CanvasRenderingContext2D, f: CameraFrustum): void {
     const pool = this.engine.monsterBloodPool;
     const t = this.engine.time;
+    const m = this.engine.monster;
+    const isCrippledCrawl = Boolean(m && m.hp > 0 && m.hp / Math.max(1, m.maxHp) <= 0.08);
+    const glowBoost = isCrippledCrawl ? 1.42 : 1.0;
+
     for (let i = 0; i < pool.length; i++) {
       const drop = pool[i];
-      if (!drop.active || !isCircleInFrustum(drop.x, drop.y, drop.r + 10, f)) continue;
+      if (!drop.active || !isCircleInFrustum(drop.x, drop.y, drop.r + 14, f)) continue;
       const lifeRatio = Math.max(0, Math.min(1, drop.life / Math.max(0.1, drop.maxLife)));
-      const glowPulse = 0.72 + 0.28 * Math.sin(t * 5.2 + drop.seed);
-      // Soft crimson glow halo
-      ctx.fillStyle = `rgba(225, 29, 72, ${(lifeRatio * 0.28 * glowPulse).toFixed(3)})`;
+      const glowPulse = 0.72 + 0.28 * Math.sin(t * (isCrippledCrawl ? 7.8 : 5.2) + drop.seed);
+      // Outer glowing crimson blood-trail halo (intensifies below 8% HP Crippled Crawl)
+      ctx.fillStyle = `rgba(255, 23, 68, ${Math.min(0.62, lifeRatio * 0.34 * glowPulse * glowBoost).toFixed(3)})`;
       ctx.beginPath();
-      ctx.arc(drop.x, drop.y, drop.r * 2.05, 0, TWO_PI);
+      ctx.arc(drop.x, drop.y, drop.r * (isCrippledCrawl ? 2.45 : 2.05), 0, TWO_PI);
       ctx.fill();
       // Rich dark blood pool
-      ctx.fillStyle = `rgba(159, 18, 57, ${(lifeRatio * 0.85).toFixed(3)})`;
+      ctx.fillStyle = `rgba(159, 18, 57, ${(lifeRatio * 0.88).toFixed(3)})`;
       ctx.beginPath();
       ctx.arc(drop.x, drop.y, drop.r, 0, TWO_PI);
       ctx.fill();
-      // Bright ruby center speck
-      ctx.fillStyle = `rgba(251, 113, 133, ${(lifeRatio * 0.85 * glowPulse).toFixed(3)})`;
+      // Bright ruby glowing center speck
+      ctx.fillStyle = `rgba(253, 164, 175, ${Math.min(1, lifeRatio * 0.9 * glowPulse * glowBoost).toFixed(3)})`;
       ctx.beginPath();
-      ctx.arc(drop.x - drop.r * 0.22, drop.y - drop.r * 0.2, Math.max(1.2, drop.r * 0.36), 0, TWO_PI);
+      ctx.arc(drop.x - drop.r * 0.22, drop.y - drop.r * 0.2, Math.max(1.3, drop.r * 0.42), 0, TWO_PI);
+      ctx.fill();
+    }
+
+    // Pulsing crippled blood seepage ring directly beneath Boss when crawling below 8% HP
+    if (isCrippledCrawl && m && isCircleInFrustum(m.x, m.y, m.radius + 30, f)) {
+      const p = 0.55 + 0.45 * Math.sin(t * 9);
+      ctx.fillStyle = `rgba(225, 29, 72, ${(0.24 + p * 0.16).toFixed(2)})`;
+      ctx.beginPath();
+      ctx.arc(m.x, m.y + 4, m.radius * (1.5 + p * 0.25), 0, TWO_PI);
       ctx.fill();
     }
   }
@@ -3516,26 +3669,27 @@ export class Renderer25D {
         dist = Math.hypot(dx, dy);
       }
       const inv = dist > 0.001 ? 1 / dist : 0;
-      const streakLen = p.laser ? 36 : p.source === 'shotgun' ? 28 : 22;
+      const isBloodBullet = Boolean(p.isBloodBullet);
+      const streakLen = isBloodBullet ? 46 : p.laser ? 36 : p.source === 'shotgun' ? 28 : 22;
       const tailX = p.x - dx * inv * streakLen;
       const tailY = p.y - dy * inv * streakLen;
       const midX = p.x - dx * inv * (streakLen * 0.45);
       const midY = p.y - dy * inv * (streakLen * 0.45);
-      const tracerCol = p.source === 'shotgun' ? '#fde047' : p.col;
+      const tracerCol = isBloodBullet ? '#ff1744' : p.source === 'shotgun' ? '#fde047' : p.col;
 
       // Translucent glow envelope
-      ctx.globalAlpha = 0.34;
-      ctx.strokeStyle = tracerCol;
-      ctx.lineWidth = p.laser ? 5.0 : p.source === 'shotgun' ? 4.2 : 3.2;
+      ctx.globalAlpha = isBloodBullet ? 0.48 : 0.34;
+      ctx.strokeStyle = isBloodBullet ? '#e11d48' : tracerCol;
+      ctx.lineWidth = isBloodBullet ? 9.0 : p.laser ? 5.0 : p.source === 'shotgun' ? 4.2 : 3.2;
       ctx.beginPath();
       ctx.moveTo(tailX, tailY);
       ctx.lineTo(p.x, p.y);
       ctx.stroke();
 
       // Main vivid tracer streak
-      ctx.globalAlpha = 0.92;
+      ctx.globalAlpha = isBloodBullet ? 0.98 : 0.92;
       ctx.strokeStyle = tracerCol;
-      ctx.lineWidth = p.laser ? 2.2 : 1.8;
+      ctx.lineWidth = isBloodBullet ? 3.8 : p.laser ? 2.2 : 1.8;
       ctx.beginPath();
       ctx.moveTo(tailX, tailY);
       ctx.lineTo(p.x, p.y);
@@ -3543,16 +3697,16 @@ export class Renderer25D {
 
       // Hot white leading core + bullet tip
       ctx.globalAlpha = 1;
-      ctx.strokeStyle = '#ffffff';
-      ctx.lineWidth = 1.15;
+      ctx.strokeStyle = isBloodBullet ? '#fff1f2' : '#ffffff';
+      ctx.lineWidth = isBloodBullet ? 1.8 : 1.15;
       ctx.beginPath();
       ctx.moveTo(midX, midY);
       ctx.lineTo(p.x, p.y);
       ctx.stroke();
 
-      ctx.fillStyle = '#ffffff';
+      ctx.fillStyle = isBloodBullet ? '#fff1f2' : '#ffffff';
       ctx.beginPath();
-      ctx.arc(p.x, p.y, p.laser ? 2.1 : 1.7, 0, TWO_PI);
+      ctx.arc(p.x, p.y, isBloodBullet ? 3.4 : p.laser ? 2.1 : 1.7, 0, TWO_PI);
       ctx.fill();
     }
 

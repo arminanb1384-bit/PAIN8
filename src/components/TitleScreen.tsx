@@ -2,10 +2,17 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { computeAccountLevelMonsterScaling } from '../game/config';
 import {
   BLOOD_OFFERINGS,
+  DAILY_MISSION_REWARD_SS,
   ROOM_UPGRADE_MAX_LEVEL,
-  getBlackMarketGearById,
+  WEEKLY_MISSION_CHEST_REWARD,
+  WEEKLY_MISSION_CHEST_TARGET,
+  getContrabandById,
+  getDailyMissionById,
+  getPermanentWeaponById,
   getRoomUpgradeMaxAllowedLevel,
+  getSmugglerPocketCap,
   getWinStreakBounty,
+  type DailyMissionsState,
 } from '../game/metaProgression';
 import {
   accountStorageService,
@@ -14,12 +21,11 @@ import {
   type PlayerProfile,
 } from '../services/accountStorage';
 import {
-  BloodKeyCratesTab,
   EmeraldGeomIcon,
   KeyGeomIcon,
-  MenuBlackMarketTab,
+  MenuBlackMarketHub,
   ShardGeomIcon,
-  SoulShardUpgradesTab,
+  type BlackMarketTabId,
 } from './MainMenuShopTabs';
 
 const SANDBOX_LEVEL_PRESETS = [1, 4, 5, 10, 20, 30] as const;
@@ -38,7 +44,21 @@ function WrenchGeomIcon({ className = 'w-3 h-3' }: { className?: string }) {
   );
 }
 
-type HubTab = 'play' | 'crates' | 'upgrades' | 'market';
+function MissionsGeomIcon({ className = 'w-3 h-3' }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 16 16" fill="none" className={className} aria-hidden="true">
+      <rect x="2.5" y="2" width="11" height="12" rx="2" stroke="currentColor" strokeWidth="1.4" />
+      <path
+        d="M5 6h6M5 9h6M5 12h3.5"
+        stroke="currentColor"
+        strokeWidth="1.3"
+        strokeLinecap="round"
+      />
+    </svg>
+  );
+}
+
+type HubTab = 'play' | 'market';
 
 interface TitleScreenProps {
   onPlay: () => void;
@@ -48,26 +68,39 @@ export function TitleScreen({ onPlay }: TitleScreenProps) {
   const [profile, setProfile] = useState<PlayerProfile>(() =>
     accountStorageService.getProfile(),
   );
+  const [dailyMissions, setDailyMissions] = useState<DailyMissionsState>(() =>
+    accountStorageService.getDailyMissionsStatus(),
+  );
   const [activeTab, setActiveTab] = useState<HubTab>('play');
+  const [marketSubTab, setMarketSubTab] = useState<BlackMarketTabId>('arsenal');
   const [mapNotice, setMapNotice] = useState<string | null>(null);
   const [sandboxOpen, setSandboxOpen] = useState(false);
+  const [missionsOpen, setMissionsOpen] = useState(false);
+  const [missionsOpenedToday, setMissionsOpenedToday] = useState(false);
+  const [missionNotice, setMissionNotice] = useState<string | null>(null);
 
-  useEffect(() => {
-    setProfile(accountStorageService.getProfile());
+  const syncStateFromStorage = useCallback((nextProfile?: PlayerProfile) => {
+    setProfile(nextProfile ?? accountStorageService.getProfile());
+    setDailyMissions(accountStorageService.getDailyMissionsStatus());
   }, []);
 
   useEffect(() => {
-    if (!sandboxOpen) return;
+    syncStateFromStorage();
+  }, [syncStateFromStorage]);
+
+  useEffect(() => {
+    if (!sandboxOpen && !missionsOpen) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.code === 'Escape') {
         e.preventDefault();
         e.stopPropagation();
         setSandboxOpen(false);
+        setMissionsOpen(false);
       }
     };
     window.addEventListener('keydown', onKeyDown, true);
     return () => window.removeEventListener('keydown', onKeyDown, true);
-  }, [sandboxOpen]);
+  }, [sandboxOpen, missionsOpen]);
 
   const xpRequired = getXpForNextLevel(profile.level);
   const xpPct = Math.min(100, Math.round((profile.xp / Math.max(1, xpRequired)) * 100));
@@ -76,34 +109,51 @@ export function TitleScreen({ onPlay }: TitleScreenProps) {
   const canToggleOffering = offeringActive || profile.bloodKeys >= offeringCost;
   const bounty = getWinStreakBounty(profile.winStreak);
 
-  const equippedWeapon = profile.equippedGear.weapon
-    ? getBlackMarketGearById(profile.equippedGear.weapon)
+  const slot1Weapon = getPermanentWeaponById(profile.equippedWeapons[0]);
+  const slot1Lv = Math.max(1, profile.weaponLevels[profile.equippedWeapons[0]] ?? 1);
+  const slot2Weapon = profile.equippedWeapons[1]
+    ? getPermanentWeaponById(profile.equippedWeapons[1])
     : null;
-  const equippedWearable = profile.equippedGear.wearable
-    ? getBlackMarketGearById(profile.equippedGear.wearable)
+  const slot2Lv = profile.equippedWeapons[1]
+    ? Math.max(1, profile.weaponLevels[profile.equippedWeapons[1]] ?? 1)
+    : 1;
+
+  const smugglerCap = getSmugglerPocketCap(profile.talents, profile.level);
+  const clampedCarryIn = Math.max(0, Math.min(smugglerCap, profile.emeralds, profile.carryInEmeralds));
+  const armedContraband = profile.equippedContraband
+    ? getContrabandById(profile.equippedContraband)
     : null;
+
+  const hasClaimableMission = dailyMissions.missions.some((m) => m.completed && !m.claimed);
+  const hasClaimableWeeklyChest =
+    !dailyMissions.weeklyChestClaimed &&
+    dailyMissions.weeklyCompleted >= WEEKLY_MISSION_CHEST_TARGET;
+  const showMissionDot = hasClaimableMission || hasClaimableWeeklyChest || !missionsOpenedToday;
 
   const sandboxScaling = computeAccountLevelMonsterScaling(profile.level);
   const sandboxRoomCap = getRoomUpgradeMaxAllowedLevel(profile.level);
   const sandboxRankTitle = getRankTitle(profile.level);
 
-  const handleSetSandboxLevel = useCallback((nextLevel: number) => {
-    const updated = accountStorageService.setSandboxLevel(nextLevel);
-    setProfile(updated);
-  }, []);
+  const handleSetSandboxLevel = useCallback(
+    (nextLevel: number) => {
+      const updated = accountStorageService.setSandboxLevel(nextLevel);
+      syncStateFromStorage(updated);
+    },
+    [syncStateFromStorage],
+  );
 
   const handleAdjustSandboxCurrency = useCallback(
     (currency: 'soulShards' | 'bloodKeys' | 'emeralds', delta: number) => {
       const updated = accountStorageService.adjustSandboxCurrency(currency, delta);
-      setProfile(updated);
+      syncStateFromStorage(updated);
     },
-    [],
+    [syncStateFromStorage],
   );
 
   const handleResetSandbox = useCallback(() => {
     const updated = accountStorageService.resetSandboxProfile();
-    setProfile(updated);
-  }, []);
+    syncStateFromStorage(updated);
+  }, [syncStateFromStorage]);
 
   const handleToggleBloodOffering = useCallback(() => {
     const current = accountStorageService.getProfile();
@@ -122,6 +172,55 @@ export function TitleScreen({ onPlay }: TitleScreenProps) {
       setProfile(res.profile);
     }
   }, [offeringCost]);
+
+  const handleOpenMissions = () => {
+    setDailyMissions(accountStorageService.getDailyMissionsStatus());
+    setMissionsOpenedToday(true);
+    setMissionNotice(null);
+    setMissionsOpen(true);
+  };
+
+  const handleRerollMission = (slotIdx: 0 | 1 | 2) => {
+    const res = accountStorageService.rerollDailyMission(slotIdx);
+    if (!res.ok) {
+      setMissionNotice(res.error);
+      return;
+    }
+    syncStateFromStorage(res.profile);
+    setMissionNotice('Mission swapped!');
+  };
+
+  const handleClaimMission = (slotIdx: 0 | 1 | 2) => {
+    const res = accountStorageService.claimDailyMission(slotIdx);
+    if (!res.ok) {
+      setMissionNotice(res.error);
+      return;
+    }
+    syncStateFromStorage(res.profile);
+    setMissionNotice(`+${res.shardsAwarded} Soul Shards claimed!`);
+  };
+
+  const handleClaimWeeklyChest = () => {
+    const res = accountStorageService.claimWeeklyMissionChest();
+    if (!res.ok) {
+      setMissionNotice(res.error);
+      return;
+    }
+    syncStateFromStorage(res.profile);
+    setMissionNotice(
+      `Weekly Chest claimed: +${res.soulShards} SS & +${res.bloodKeys} Blood Keys!`,
+    );
+  };
+
+  const jumpToMarket = (subTab: BlackMarketTabId) => {
+    setMarketSubTab(subTab);
+    setActiveTab('market');
+  };
+
+  const weeklyPct = Math.min(
+    100,
+    Math.round((dailyMissions.weeklyCompleted / WEEKLY_MISSION_CHEST_TARGET) * 100),
+  );
 
   return (
     <div className="absolute inset-0 z-30 flex flex-col overflow-hidden bg-[#060910]/96 text-slate-100">
@@ -170,8 +269,8 @@ export function TitleScreen({ onPlay }: TitleScreenProps) {
           </div>
         </div>
 
-        {/* Account Level XP Bar + Unobtrusive Top-Right Playtest Sandbox Toggle */}
-        <div className="mt-1.5 flex items-center gap-2">
+        {/* Account Level XP Bar + Daily Missions + Playtest Sandbox Toggle */}
+        <div className="mt-1.5 flex items-center gap-1.5">
           <div className="flex-1 h-1.5 rounded-full bg-slate-800 overflow-hidden">
             <div
               className="h-full bg-sky-400 transition-[width] duration-200"
@@ -181,6 +280,27 @@ export function TitleScreen({ onPlay }: TitleScreenProps) {
           <span className="text-[10px] font-mono-num text-slate-400 shrink-0 whitespace-nowrap">
             {profile.xp}/{xpRequired} XP
           </span>
+          <button
+            type="button"
+            data-testid="daily-missions-btn"
+            aria-label="Open Daily Missions"
+            onClick={handleOpenMissions}
+            className="relative shrink-0 inline-flex items-center gap-1 px-2 py-0.5 rounded-md border bg-[#101829] border-amber-400/40 text-amber-200 hover:border-amber-300 hover:text-white text-[10px] font-extrabold tracking-wider uppercase transition-colors cursor-pointer whitespace-nowrap"
+          >
+            <MissionsGeomIcon className="w-2.5 h-2.5" />
+            <span>DAILY</span>
+            {showMissionDot && (
+              <span
+                data-testid="daily-missions-dot"
+                aria-hidden="true"
+                className={`w-1.5 h-1.5 rounded-full ${
+                  hasClaimableMission || hasClaimableWeeklyChest
+                    ? 'bg-emerald-400 animate-pulse'
+                    : 'bg-rose-500'
+                }`}
+              />
+            )}
+          </button>
           <button
             type="button"
             data-testid="playtest-sandbox-toggle"
@@ -217,7 +337,9 @@ export function TitleScreen({ onPlay }: TitleScreenProps) {
               <section aria-label="Map Selector" className="flex flex-col gap-1.5">
                 <div className="flex items-center justify-between text-[11px] font-bold text-slate-300">
                   <span>Select Map</span>
-                  <span className="text-slate-500 font-medium">1 Active Sector</span>
+                  <span className="text-slate-400 font-medium">
+                    {profile.level >= 15 ? 'Zone 2 Open (Lv.15+)' : 'Zone 2 Unlocks Lv.15'}
+                  </span>
                 </div>
 
                 <div className="grid grid-cols-2 gap-2">
@@ -234,7 +356,9 @@ export function TitleScreen({ onPlay }: TitleScreenProps) {
                       </div>
                     </div>
                     <div className="mt-1.5 text-[10px] text-slate-400">
-                      6 Rooms · 3-Wing Forest
+                      {profile.level >= 15
+                        ? 'Zone 1 + Deep Forest'
+                        : '6 Rooms · 3-Wing Forest'}
                     </div>
                   </button>
 
@@ -258,39 +382,48 @@ export function TitleScreen({ onPlay }: TitleScreenProps) {
                 )}
               </section>
 
-              {/* Quick Loadout & Starting Room Summary */}
+              {/* Quick 2-Slot Loadout & Contraband Summary */}
               <div className="grid grid-cols-2 gap-2">
                 <button
                   type="button"
-                  onClick={() => setActiveTab('upgrades')}
-                  className="flex flex-col text-left p-2.5 rounded-xl bg-[#0c1324] border border-white/10 hover:border-amber-400/45 cursor-pointer active:scale-[0.98] transition-transform"
+                  data-testid="quick-loadout-arsenal"
+                  onClick={() => jumpToMarket('arsenal')}
+                  className="flex flex-col text-left p-2.5 rounded-xl bg-[#0c1324] border border-white/10 hover:border-sky-400/45 cursor-pointer active:scale-[0.98] transition-transform"
                 >
-                  <span className="text-[10px] font-bold text-amber-300">Room Start</span>
-                  <span className="mt-0.5 text-[11px] font-extrabold text-white tabular-nums truncate">
-                    Bed Lv.{profile.roomUpgrades.bed} · Door Lv.{profile.roomUpgrades.door}
+                  <span className="text-[10px] font-bold text-sky-300">2-Slot Arsenal</span>
+                  <span className="mt-0.5 text-[11px] font-extrabold text-white truncate">
+                    S1: {slot1Weapon?.name ?? profile.equippedWeapons[0]} Lv.{slot1Lv}
                   </span>
-                  <span className="mt-0.5 text-[10px] text-slate-400">
-                    Max Lv.{ROOM_UPGRADE_MAX_LEVEL} in Upgrades
+                  <span className="mt-0.5 text-[10px] text-slate-400 truncate">
+                    {profile.secondWeaponSlotUnlocked
+                      ? slot2Weapon
+                        ? `S2: ${slot2Weapon.name} Lv.${slot2Lv}`
+                        : 'S2: Empty Slot'
+                      : 'S2: Locked (Lv.8)'}
                   </span>
                 </button>
 
                 <button
                   type="button"
-                  onClick={() => setActiveTab('market')}
+                  data-testid="quick-loadout-contraband"
+                  onClick={() => jumpToMarket('contraband')}
                   className="flex flex-col text-left p-2.5 rounded-xl bg-[#0c1324] border border-white/10 hover:border-emerald-400/45 cursor-pointer active:scale-[0.98] transition-transform"
                 >
-                  <span className="text-[10px] font-bold text-emerald-300">2-Slot Gear</span>
-                  <span className="mt-0.5 text-[11px] font-extrabold text-white truncate">
-                    {equippedWeapon ? equippedWeapon.name : 'No Weapon'}
+                  <span className="text-[10px] font-bold text-emerald-300">
+                    Contraband &amp; Pocket
                   </span>
-                  <span className="mt-0.5 text-[10px] text-slate-400 truncate">
-                    {equippedWearable ? equippedWearable.name : 'No Wearable'}
+                  <span className="mt-0.5 text-[11px] font-extrabold text-white truncate">
+                    {armedContraband ? armedContraband.name : 'No Contraband'}
+                  </span>
+                  <span className="mt-0.5 text-[10px] text-slate-400 tabular-nums truncate">
+                    Carry: {clampedCarryIn}/{smugglerCap}E · Room Lv.{profile.roomUpgrades.bed}/
+                    {profile.roomUpgrades.door}
                   </span>
                 </button>
               </div>
             </div>
 
-            {/* Match Controls (100% Survivor Extraction Defense) */}
+            {/* Match Controls */}
             <div className="flex flex-col gap-2.5 pt-1">
               {/* Blood Offering Toggle */}
               <button
@@ -340,30 +473,25 @@ export function TitleScreen({ onPlay }: TitleScreenProps) {
           </div>
         )}
 
-        {activeTab === 'crates' && (
-          <BloodKeyCratesTab profile={profile} onProfileChange={setProfile} />
-        )}
-
-        {activeTab === 'upgrades' && (
-          <SoulShardUpgradesTab profile={profile} onProfileChange={setProfile} />
-        )}
-
         {activeTab === 'market' && (
-          <MenuBlackMarketTab profile={profile} onProfileChange={setProfile} />
+          <MenuBlackMarketHub
+            profile={profile}
+            onProfileChange={(next) => syncStateFromStorage(next)}
+            activeSubTab={marketSubTab}
+            onSubTabChange={setMarketSubTab}
+          />
         )}
       </div>
 
-      {/* Fixed Bottom 4-Tab Navigation Bar */}
+      {/* Fixed Bottom Navigation Bar */}
       <nav
         aria-label="Main Menu Tabs"
-        className="shrink-0 grid grid-cols-4 border-t border-white/10 bg-[#080c16]"
+        className="shrink-0 grid grid-cols-2 border-t border-white/10 bg-[#080c16]"
       >
         {(
           [
             { id: 'play', label: 'PLAY', accent: 'bg-rose-500' },
-            { id: 'crates', label: 'CRATES', accent: 'bg-rose-500' },
-            { id: 'upgrades', label: 'UPGRADES', accent: 'bg-amber-400' },
-            { id: 'market', label: 'MARKET', accent: 'bg-emerald-400' },
+            { id: 'market', label: 'BLACK MARKET', accent: 'bg-emerald-400' },
           ] as const
         ).map((tab) => {
           const isActive = activeTab === tab.id;
@@ -374,7 +502,7 @@ export function TitleScreen({ onPlay }: TitleScreenProps) {
               data-testid={`menu-tab-${tab.id}`}
               onClick={() => setActiveTab(tab.id)}
               aria-current={isActive ? 'page' : undefined}
-              className={`min-h-[52px] py-2.5 px-1 text-[11px] font-extrabold tracking-wider whitespace-nowrap transition-colors cursor-pointer relative ${
+              className={`min-h-[52px] py-2.5 px-2 text-xs font-extrabold tracking-wider whitespace-nowrap transition-colors cursor-pointer relative ${
                 isActive
                   ? 'text-white bg-[#101829]'
                   : 'text-slate-400 hover:text-slate-200 bg-transparent'
@@ -383,7 +511,7 @@ export function TitleScreen({ onPlay }: TitleScreenProps) {
               {isActive && (
                 <span
                   aria-hidden="true"
-                  className={`absolute top-0 left-3 right-3 h-0.5 ${tab.accent}`}
+                  className={`absolute top-0 left-5 right-5 h-0.5 ${tab.accent}`}
                 />
               )}
               <span>{tab.label}</span>
@@ -391,6 +519,175 @@ export function TitleScreen({ onPlay }: TitleScreenProps) {
           );
         })}
       </nav>
+
+      {/* Daily Missions & Weekly Chest Modal */}
+      {missionsOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Daily Missions"
+          data-testid="daily-missions-modal"
+          onClick={() => setMissionsOpen(false)}
+          className="absolute inset-0 z-50 flex items-center justify-center bg-black/82 px-3.5"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-[344px] max-h-[90%] overflow-y-auto rounded-2xl bg-[#0a1020] border border-amber-500/35 p-3.5 shadow-2xl flex flex-col gap-3"
+          >
+            {/* Header */}
+            <div className="flex items-center justify-between gap-2 pb-2 border-b border-white/10">
+              <div className="min-w-0">
+                <h2 className="text-xs font-extrabold tracking-wider text-white uppercase">
+                  Daily Missions
+                </h2>
+                <div className="text-[10px] text-slate-400">
+                  +{DAILY_MISSION_REWARD_SS} SS each · Free Rerolls: {dailyMissions.rerollsRemaining}
+                </div>
+              </div>
+              <button
+                type="button"
+                data-testid="daily-missions-close"
+                aria-label="Close Daily Missions"
+                onClick={() => setMissionsOpen(false)}
+                className="w-7 h-7 rounded-lg bg-[#111a2e] border border-white/10 text-slate-300 hover:text-white text-sm font-bold flex items-center justify-center cursor-pointer"
+              >
+                ×
+              </button>
+            </div>
+
+            {missionNotice && (
+              <div className="px-2.5 py-1.5 rounded-lg bg-[#121c33] border border-amber-400/40 text-[11px] font-bold text-amber-200 text-center">
+                {missionNotice}
+              </div>
+            )}
+
+            {/* Weekly Chest Bar (0/15) */}
+            <section className="p-2.5 rounded-xl bg-[#0e1629] border border-purple-500/35 flex flex-col gap-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] font-extrabold text-purple-200">
+                  Weekly Chest ({Math.min(WEEKLY_MISSION_CHEST_TARGET, dailyMissions.weeklyCompleted)}
+                  /{WEEKLY_MISSION_CHEST_TARGET})
+                </span>
+                <span className="text-[10px] font-bold text-amber-300 tabular-nums">
+                  +{WEEKLY_MISSION_CHEST_REWARD.soulShards} SS · +
+                  {WEEKLY_MISSION_CHEST_REWARD.bloodKeys} BK
+                </span>
+              </div>
+
+              <div className="w-full h-2 rounded-full bg-slate-900 overflow-hidden border border-white/10">
+                <div
+                  className="h-full bg-gradient-to-r from-purple-600 to-amber-400 transition-[width] duration-200"
+                  style={{ width: `${Math.max(4, weeklyPct)}%` }}
+                />
+              </div>
+
+              {dailyMissions.weeklyChestClaimed ? (
+                <div className="text-[10px] font-bold text-emerald-300 text-right">
+                  Claimed This Week ✓
+                </div>
+              ) : hasClaimableWeeklyChest ? (
+                <button
+                  type="button"
+                  data-testid="claim-weekly-chest-btn"
+                  onClick={handleClaimWeeklyChest}
+                  className="mt-0.5 w-full min-h-[34px] rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 text-[11px] font-extrabold cursor-pointer active:scale-95 transition-transform"
+                >
+                  CLAIM WEEKLY CHEST
+                </button>
+              ) : (
+                <div className="text-[10px] text-slate-400">
+                  Complete {WEEKLY_MISSION_CHEST_TARGET - dailyMissions.weeklyCompleted} more
+                  daily missions this week
+                </div>
+              )}
+            </section>
+
+            {/* 3 Active Daily Missions */}
+            <section className="flex flex-col gap-2">
+              {dailyMissions.missions.map((slot, idx) => {
+                const slotIdx = idx as 0 | 1 | 2;
+                const def = getDailyMissionById(slot.missionId);
+                const pct = Math.min(
+                  100,
+                  Math.round((slot.progress / Math.max(1, slot.target)) * 100),
+                );
+                const reward = def?.shardReward ?? DAILY_MISSION_REWARD_SS;
+                return (
+                  <div
+                    key={`${slot.missionId}-${idx}`}
+                    data-testid={`daily-mission-slot-${idx}`}
+                    className={`p-2.5 rounded-xl border flex flex-col gap-1.5 ${
+                      slot.completed && !slot.claimed
+                        ? 'bg-[#102026] border-emerald-400/60'
+                        : 'bg-[#0d1527] border-white/10'
+                    }`}
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="text-xs font-extrabold text-white truncate">
+                          {def?.title ?? slot.missionId}
+                        </div>
+                        <div className="text-[10.5px] text-slate-400 leading-snug">
+                          {def?.description ?? 'Complete match objective.'}
+                        </div>
+                      </div>
+                      <span className="shrink-0 inline-flex items-center gap-0.5 text-[10px] font-extrabold text-amber-300 tabular-nums">
+                        <ShardGeomIcon className="w-3 h-3" />+{reward}
+                      </span>
+                    </div>
+
+                    <div className="flex items-center gap-2">
+                      <div className="flex-1 h-1.5 rounded-full bg-slate-900 overflow-hidden">
+                        <div
+                          className={`h-full transition-[width] duration-200 ${
+                            slot.completed ? 'bg-emerald-400' : 'bg-sky-400'
+                          }`}
+                          style={{ width: `${Math.max(4, pct)}%` }}
+                        />
+                      </div>
+                      <span className="text-[10px] font-mono-num text-slate-300 shrink-0">
+                        {Math.min(slot.progress, slot.target)}/{slot.target}
+                      </span>
+                    </div>
+
+                    <div className="flex items-center justify-end gap-1.5 pt-0.5">
+                      {!slot.claimed && !slot.completed && dailyMissions.rerollsRemaining > 0 && (
+                        <button
+                          type="button"
+                          data-testid={`reroll-mission-${idx}`}
+                          onClick={() => handleRerollMission(slotIdx)}
+                          className="min-h-[28px] px-2.5 rounded-lg bg-[#16223b] hover:bg-[#1f3054] border border-white/15 text-[10px] font-extrabold text-slate-200 cursor-pointer"
+                        >
+                          Reroll
+                        </button>
+                      )}
+
+                      {slot.claimed ? (
+                        <span className="px-2 py-1 rounded-md bg-emerald-950/70 border border-emerald-500/40 text-[10px] font-extrabold text-emerald-300">
+                          CLAIMED ✓
+                        </span>
+                      ) : slot.completed ? (
+                        <button
+                          type="button"
+                          data-testid={`claim-mission-${idx}`}
+                          onClick={() => handleClaimMission(slotIdx)}
+                          className="min-h-[30px] px-3 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-[10.5px] font-extrabold cursor-pointer active:scale-95 transition-transform"
+                        >
+                          CLAIM +{reward} SS
+                        </button>
+                      ) : (
+                        <span className="text-[10px] font-semibold text-slate-500">
+                          In Progress
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </section>
+          </div>
+        </div>
+      )}
 
       {/* Compact Playtest & Balance Sandbox Modal */}
       {sandboxOpen && (

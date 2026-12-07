@@ -1,7 +1,12 @@
 import { Config } from './config';
-import type { GamePhase, Vec2 } from './types';
+import type { GamePhase, Vec2, WoodsTree } from './types';
 
 export type ForestWing = 'north' | 'west' | 'east';
+
+export const ZONE2_MIN_ACCOUNT_LEVEL = 15;
+export const MINI_BOSS_MIN_ACCOUNT_LEVEL = 30;
+/** Radial depth outside the Mansion perimeter where Zone 2 (Deep Forest) begins. */
+export const ZONE2_INNER_DEPTH = 320;
 
 export interface ForestGateDef {
   readonly id: ForestWing;
@@ -310,3 +315,103 @@ export function clampToForestBounds(pt: Vec2, pad = 28): Vec2 {
   const y = Math.max(Config.WOODS_MIN_Y + pad, Math.min(maxY, pt.y));
   return { x, y };
 }
+
+/**
+ * True iff point (x, y) lies inside the Zone 2 Deep Forest outer ring (depth >= ZONE2_INNER_DEPTH).
+ * Strictly excludes Zone 1 inner forest, the Mansion interior, and the South Hell Zone.
+ */
+export function isPointInZone2(x: number, y: number): boolean {
+  return isPointInForest(x, y) && getForestDepth(x, y) >= ZONE2_INNER_DEPTH;
+}
+
+export interface Zone2SectorBounds {
+  readonly wing: ForestWing;
+  readonly minX: number;
+  readonly maxX: number;
+  readonly minY: number;
+  readonly maxY: number;
+}
+
+/**
+ * Returns the navigable open-field bounding box for a Zone 2 sector (North, West, or East).
+ */
+export function getZone2SectorBounds(wing: ForestWing, pad = 32): Zone2SectorBounds {
+  const innerOffset = ZONE2_INNER_DEPTH + Math.max(8, pad * 0.35);
+  if (wing === 'north') {
+    return {
+      wing,
+      minX: Config.WOODS_MIN_X + pad,
+      maxX: Config.WOODS_MAX_X - pad,
+      minY: Config.WOODS_MIN_Y + pad,
+      maxY: -innerOffset,
+    };
+  }
+  if (wing === 'west') {
+    return {
+      wing,
+      minX: Config.WOODS_MIN_X + pad,
+      maxX: -innerOffset,
+      minY: -70,
+      maxY: Config.WOODS_FLANK_MAX_Y - pad,
+    };
+  }
+  return {
+    wing,
+    minX: Config.WORLD_W + innerOffset,
+    maxX: Config.WOODS_MAX_X - pad,
+    minY: -70,
+    maxY: Config.WOODS_FLANK_MAX_Y - pad,
+  };
+}
+
+/**
+ * Clamps a world coordinate strictly inside Zone 2 (never crossing into Zone 1 or the Mansion).
+ */
+export function clampToZone2Bounds(pt: Vec2, wing?: ForestWing, pad = 28): Vec2 {
+  const resolvedWing: ForestWing =
+    wing ??
+    getForestWing(pt.x, pt.y) ??
+    (pt.y < 0 ? 'north' : pt.x < Config.CENTER_X ? 'west' : 'east');
+  const b = getZone2SectorBounds(resolvedWing, pad);
+  return {
+    x: Math.max(b.minX, Math.min(b.maxX, pt.x)),
+    y: Math.max(b.minY, Math.min(b.maxY, pt.y)),
+  };
+}
+
+/**
+ * Picks a random open-field spawn point strictly inside the requested Zone 2 wing.
+ */
+export function pickRandomZone2SpawnPoint(
+  wing: ForestWing,
+  rng: () => number = Math.random,
+  pad = 44,
+): Vec2 {
+  const b = getZone2SectorBounds(wing, pad);
+  const x = b.minX + rng() * Math.max(10, b.maxX - b.minX);
+  const y = b.minY + rng() * Math.max(10, b.maxY - b.minY);
+  return { x, y };
+}
+
+/**
+ * Creates very sparse tree cover in Zone 2 (outer ring) for wide open-field dodging,
+ * while preserving full tree density inside Zone 1.
+ */
+export function thinTreesForZone2(trees: WoodsTree[]): WoodsTree[] {
+  const result: WoodsTree[] = [];
+  let zone2Idx = 0;
+  for (let i = 0; i < trees.length; i++) {
+    const t = trees[i];
+    if (!isPointInZone2(t.x, t.y)) {
+      result.push(t);
+      continue;
+    }
+    // Keep only ~25% of Zone 2 trees so outer-ring combat favors open-field dodging
+    if (zone2Idx % 4 === 0) {
+      result.push(t);
+    }
+    zone2Idx++;
+  }
+  return result;
+}
+

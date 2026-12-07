@@ -23,6 +23,7 @@ import type {
 import type {
   AudioPort,
   BloodBaitState,
+  DevilsRouletteState,
   EventFeedTone,
   GamePhase,
   MatchStats,
@@ -34,6 +35,7 @@ import type {
   SlashArc,
   Survivor,
   UnclaimedRoomProp,
+  WeaponId,
   WoodlandZombie,
 } from './types';
 
@@ -137,6 +139,13 @@ export interface CombatSystemContext {
   nextWoodsEntityId(): number;
   getPlayerSurvivor(): Survivor | null;
   getPlayerContractModifiers(): ContractModifiers;
+  hasPlayerContract(contractId: string): boolean;
+  getPlayerWeaponDamageMult(): number;
+  getPlayerDamageTakenMult(): number;
+  onPlayerDodgeStarted?(wasImmediatePerfect: boolean): void;
+  onPlayerPerfectDodge?(): void;
+  stunNearbyZone2Monsters?(x: number, y: number, radius: number, dur: number): void;
+  tryTriggerPhoenixSave(reason: 'lethal_hit' | 'door_breach'): boolean;
   inOwnRoom(s: Survivor): boolean;
   isSafelyInLockedRoom(s: Survivor): boolean;
   isSurvivorProtectedFromPoint(target: Survivor, ox: number, oy: number): boolean;
@@ -215,8 +224,125 @@ export function getSurvivorAimAngle(s: Survivor): number {
   return s.facing >= 0 ? 0 : Math.PI;
 }
 
+export const TESTABLE_WEAPONS: readonly WeaponId[] = [
+  'pistol',
+  'shotgun',
+  'rifle',
+  'barbed_whip',
+  'devils_roulette',
+  'flamethrower',
+] as const;
+
+export function getWeaponLevelDmgMult(gunLv: number): number {
+  const clampedLv = Math.max(1, Math.min(Config.WEAPON_UPGRADE_TRACK.length, Math.round(gunLv || 1)));
+  return Config.WEAPON_UPGRADE_TRACK[clampedLv - 1]?.dmgMult ?? 1.0;
+}
+
+export function getActiveWeaponId(
+  s: Survivor,
+  fallbackEquipped?: BlackMarketGearId | null,
+): WeaponId {
+  if (s.weaponSlots) {
+    const idx: 0 | 1 = s.activeWeaponSlot === 1 ? 1 : 0;
+    return s.weaponSlots[idx] ?? s.weaponSlots[0] ?? 'pistol';
+  }
+  if (s.isPlayer && fallbackEquipped === 'rifle') return 'rifle';
+  if (s.isPlayer && fallbackEquipped === 'shotgun') return 'shotgun';
+  return s.gunLv > 0 ? 'shotgun' : 'pistol';
+}
+
+export function ensureRouletteState(s: Survivor): DevilsRouletteState {
+  const cap = Config.WEAPONS.devils_roulette.cylinderSize;
+  if (!s.rouletteState || s.rouletteState.ammoLeft <= 0) {
+    s.rouletteState = {
+      ammoLeft: cap,
+      chamberIdx: 0,
+      bloodIdx: Math.floor(Math.random() * cap),
+    };
+  }
+  return s.rouletteState;
+}
+
+export function cancelWhipLatch(s: Survivor): void {
+  if (s.whipLatch) {
+    s.whipLatch = null;
+  }
+}
+
+export function swapSurvivorWeapon(
+  ctx: CombatSystemContext,
+  s: Survivor,
+  explicitSlot?: 0 | 1,
+): boolean {
+  if (!s.alive) return false;
+  if (!s.weaponSlots) {
+    s.weaponSlots = [getActiveWeaponId(s, ctx.activeEquippedWeapon), null];
+    s.activeWeaponSlot = 0;
+  }
+  const curSlot: 0 | 1 = s.activeWeaponSlot === 1 ? 1 : 0;
+  const nextSlot: 0 | 1 = explicitSlot !== undefined ? explicitSlot : curSlot === 0 ? 1 : 0;
+  const nextWeapon = s.weaponSlots[nextSlot];
+  if (!nextWeapon || nextSlot === curSlot) return false;
+
+  // Instant swap: cancel active Barbed Whip latch & flame spray, but preserve Devil's Roulette cylinder!
+  s.activeWeaponSlot = nextSlot;
+  cancelWhipLatch(s);
+  s.flameActiveT = 0;
+  if (s.isPlayer) {
+    ctx.audio.play('click', 0.8);
+    ctx.spawnFloat(s.x, s.y - 28, Config.WEAPONS[nextWeapon].label.toUpperCase(), '#38bdf8');
+    ctx.forceHudSync = true;
+  }
+  return true;
+}
+
+export function equipSurvivorWeaponSlot(
+  ctx: CombatSystemContext,
+  s: Survivor,
+  slot: 0 | 1,
+  weaponId: WeaponId,
+): void {
+  if (!s.weaponSlots) {
+    s.weaponSlots = [getActiveWeaponId(s, ctx.activeEquippedWeapon), null];
+    s.activeWeaponSlot = 0;
+  }
+  s.weaponSlots[slot] = weaponId;
+  s.activeWeaponSlot = slot;
+  if (s.isPlayer && s.gunLv < 1) {
+    s.gunLv = 1;
+  }
+  cancelWhipLatch(s);
+  s.flameActiveT = 0;
+  if (s.isPlayer) {
+    ctx.audio.play('click', 0.8);
+    ctx.spawnFloat(s.x, s.y - 28, Config.WEAPONS[weaponId].label.toUpperCase(), '#fbbf24');
+    ctx.forceHudSync = true;
+  }
+}
+
+export function cycleSurvivorWeapon(
+  ctx: CombatSystemContext,
+  s: Survivor,
+  explicitSlot?: 0 | 1,
+): WeaponId {
+  const slot: 0 | 1 = explicitSlot !== undefined ? explicitSlot : s.activeWeaponSlot === 1 ? 1 : 0;
+  const current = s.weaponSlots?.[slot] ?? getActiveWeaponId(s, ctx.activeEquippedWeapon);
+  const idx = TESTABLE_WEAPONS.indexOf(current);
+  const next = TESTABLE_WEAPONS[(idx + 1) % TESTABLE_WEAPONS.length];
+  equipSurvivorWeaponSlot(ctx, s, slot, next);
+  return next;
+}
+
+function normalizeAngleDelta(a: number, b: number): number {
+  let d = a - b;
+  while (d > Math.PI) d -= Math.PI * 2;
+  while (d < -Math.PI) d += Math.PI * 2;
+  return d;
+}
+
 export function firePlayerManualShot(ctx: CombatSystemContext, s: Survivor): boolean {
-  if (s.gunLv > 0) {
+  if ((s.weaponLockT ?? 0) > 0) return false;
+  if (s.gunLv > 0 || s.weaponSlots) {
     return tryFireShotgun(ctx, s, true);
   }
   if (
@@ -289,6 +415,76 @@ export function tryFireStandardCrateShot(
   return true;
 }
 
+export function firePistolRound(
+  ctx: CombatSystemContext,
+  s: Survivor,
+  ox: number,
+  oy: number,
+  targetX: number,
+  targetY: number,
+  manual: boolean,
+  targetZombieId?: number,
+  forCrate = false,
+  forPvp = false,
+  fromDoorGrate = false,
+): void {
+  const cfg = Config.WEAPONS.pistol;
+  s.shootCd = cfg.cd;
+  s.fireT = 0.14;
+  s.facing = targetX >= ox ? 1 : -1;
+  const dist = Math.max(12, Math.hypot(targetX - ox, targetY - oy));
+  const botJitter = !s.isPlayer
+    ? (Math.random() - 0.5) * (forCrate ? BOT_AIM_JITTER_CRATE : BOT_AIM_JITTER_THREAT * 0.7)
+    : 0;
+  const ang = Math.atan2(targetY - oy, targetX - ox) + botJitter;
+  s.aimAngle = ang;
+
+  const dmgMult = s.isPlayer ? ctx.getPlayerWeaponDamageMult() : 1;
+  const perfectEmpower = !forCrate && (s.perfectBuffT ?? 0) > 0;
+  const counterMult = perfectEmpower ? PERFECT_DODGE_DMG_MULT : 1;
+  if (perfectEmpower) {
+    s.perfectBuffT = 0;
+    ctx.spawnFloat(s.x, s.y - 34, 'COUNTER CRIT!', '#38bdf8');
+    ctx.spawnParticles(ox, oy, '#38bdf8', 7, 115);
+  }
+  const dmg = Math.max(
+    8,
+    Math.round(cfg.baseDmg * getWeaponLevelDmgMult(s.gunLv) * dmgMult * counterMult),
+  );
+
+  const proj: Projectile = {
+    x: ox,
+    y: oy,
+    px: ox,
+    py: oy,
+    tx: ox + Math.cos(ang) * dist,
+    ty: oy + Math.sin(ang) * dist,
+    speed: cfg.projSpeed,
+    dmg,
+    col: perfectEmpower ? '#38bdf8' : cfg.col,
+    isPlayer: s.isPlayer,
+    laser: false,
+    knockback: perfectEmpower ? cfg.knockback * 1.5 : cfg.knockback,
+    source: 'turret',
+    weaponId: 'pistol',
+    targetZombieId,
+    shooterId: s.id,
+  };
+  if (forCrate) ctx.crateTargetedProjectiles.add(proj);
+  if (forPvp) ctx.pvpTargetedProjectiles.add(proj);
+  if (fromDoorGrate) ctx.doorGrateProjectiles.add(proj);
+  ctx.projectiles.push(proj);
+
+  if (s.isPlayer) {
+    ctx.audio.play('turret', manual ? 0.62 : 0.48);
+    if (manual) ctx.shake = Math.max(ctx.shake, 1.0);
+  }
+  if (!(forCrate && s.isPlayer && ctx.hasPlayerContract('grave_robber'))) {
+    ctx.emitNoiseRipple(ox, oy, cfg.noiseRadius, cfg.col, s.id);
+  }
+  ctx.spawnParticles(ox + Math.cos(ang) * 9, oy + Math.sin(ang) * 9, cfg.col, 3, 85);
+}
+
 export function fireRifleRound(
   ctx: CombatSystemContext,
   s: Survivor,
@@ -302,7 +498,8 @@ export function fireRifleRound(
   forPvp = false,
   fromDoorGrate = false,
 ): void {
-  s.shootCd = RIFLE_FIRE_CD;
+  const cfg = Config.WEAPONS.rifle;
+  s.shootCd = cfg.cd;
   s.fireT = 0.14;
   s.facing = targetX >= ox ? 1 : -1;
   const dist = Math.max(12, Math.hypot(targetX - ox, targetY - oy));
@@ -312,7 +509,7 @@ export function fireRifleRound(
   const ang = Math.atan2(targetY - oy, targetX - ox) + botJitter;
   s.aimAngle = ang;
 
-  const dmgMult = s.isPlayer ? ctx.getPlayerContractModifiers().damageMult : 1;
+  const dmgMult = s.isPlayer ? ctx.getPlayerWeaponDamageMult() : 1;
   const perfectEmpower = !forCrate && (s.perfectBuffT ?? 0) > 0;
   const counterMult = perfectEmpower ? PERFECT_DODGE_DMG_MULT : 1;
   if (perfectEmpower) {
@@ -320,8 +517,10 @@ export function fireRifleRound(
     ctx.spawnFloat(s.x, s.y - 34, 'COUNTER CRIT!', '#38bdf8');
     ctx.spawnParticles(ox, oy, '#38bdf8', 8, 120);
   }
-  const baseGunDmg = Config.GUNS[s.gunLv]?.dmg ?? Config.GUNS[1].dmg;
-  const rifleDmg = Math.max(8, Math.round(baseGunDmg * RIFLE_DMG_RATIO * dmgMult * counterMult));
+  const rifleDmg = Math.max(
+    8,
+    Math.round(cfg.baseDmg * getWeaponLevelDmgMult(s.gunLv) * dmgMult * counterMult),
+  );
 
   const proj: Projectile = {
     x: ox,
@@ -330,13 +529,14 @@ export function fireRifleRound(
     py: oy,
     tx: ox + Math.cos(ang) * dist,
     ty: oy + Math.sin(ang) * dist,
-    speed: 780,
+    speed: cfg.projSpeed,
     dmg: rifleDmg,
-    col: perfectEmpower ? '#38bdf8' : '#fb7185',
+    col: perfectEmpower ? '#38bdf8' : cfg.col,
     isPlayer: s.isPlayer,
     laser: false,
-    knockback: perfectEmpower ? 5.5 : 2.5,
+    knockback: perfectEmpower ? 5.5 : cfg.knockback,
     source: 'turret',
+    weaponId: 'rifle',
     targetZombieId,
     shooterId: s.id,
   };
@@ -350,16 +550,757 @@ export function fireRifleRound(
     if (manual) ctx.shake = Math.max(ctx.shake, 1.4);
   }
   // Emit local Sound Ripple for gunfire in both Mansion corridors & Forest wings (local hearing range only)
-  ctx.emitNoiseRipple(ox, oy, 235, '#fb7185', s.id);
+  if (!(forCrate && s.isPlayer && ctx.hasPlayerContract('grave_robber'))) {
+    ctx.emitNoiseRipple(ox, oy, cfg.noiseRadius, cfg.col, s.id);
+  }
   ctx.spawnParticles(ox + Math.cos(ang) * 10, oy + Math.sin(ang) * 10, '#fda4af', 3, 95);
 }
 
-export function tryFireShotgun(ctx: CombatSystemContext, s: Survivor, manual: boolean): boolean {
-  if (!s.alive || s.gunLv <= 0 || s.shootCd > 0 || s.stunT > 0) {
+export function fireDevilsRouletteShot(
+  ctx: CombatSystemContext,
+  s: Survivor,
+  ox: number,
+  oy: number,
+  targetX: number,
+  targetY: number,
+  manual: boolean,
+  targetZombieId?: number,
+  forCrate = false,
+  forPvp = false,
+  fromDoorGrate = false,
+): void {
+  const cfg = Config.WEAPONS.devils_roulette;
+  const state = ensureRouletteState(s);
+  const isBloodBullet = state.chamberIdx === state.bloodIdx;
+  state.chamberIdx += 1;
+  state.ammoLeft -= 1;
+
+  s.shootCd = isBloodBullet ? cfg.bloodLockDur : cfg.cd;
+  s.fireT = isBloodBullet ? 0.34 : 0.16;
+  s.facing = targetX >= ox ? 1 : -1;
+  const dist = Math.max(12, Math.hypot(targetX - ox, targetY - oy));
+  const ang = Math.atan2(targetY - oy, targetX - ox);
+  s.aimAngle = ang;
+
+  const dmgMult = s.isPlayer ? ctx.getPlayerWeaponDamageMult() : 1;
+  const perfectEmpower = !forCrate && (s.perfectBuffT ?? 0) > 0;
+  const counterMult = perfectEmpower ? PERFECT_DODGE_DMG_MULT : 1;
+  if (perfectEmpower) {
+    s.perfectBuffT = 0;
+    ctx.spawnFloat(s.x, s.y - 34, 'COUNTER CRIT!', '#38bdf8');
+    ctx.spawnParticles(ox, oy, '#38bdf8', 8, 125);
+  }
+
+  const baseDmg = cfg.baseDmg * getWeaponLevelDmgMult(s.gunLv) * dmgMult * counterMult;
+  const finalDmg = Math.max(
+    10,
+    Math.round(baseDmg * (isBloodBullet ? cfg.bloodDmgMult : 1.0)),
+  );
+
+  const proj: Projectile = {
+    x: ox,
+    y: oy,
+    px: ox,
+    py: oy,
+    tx: ox + Math.cos(ang) * dist,
+    ty: oy + Math.sin(ang) * dist,
+    speed: isBloodBullet ? cfg.projSpeed + 120 : cfg.projSpeed,
+    dmg: finalDmg,
+    col: isBloodBullet ? cfg.bloodCol : perfectEmpower ? '#38bdf8' : cfg.silverCol,
+    isPlayer: s.isPlayer,
+    laser: isBloodBullet,
+    knockback: isBloodBullet ? cfg.bloodKnockback : cfg.silverKnockback,
+    source: 'turret',
+    weaponId: 'devils_roulette',
+    isBloodBullet,
+    stunDur: isBloodBullet
+      ? targetZombieId !== undefined
+        ? cfg.bloodStunZombie
+        : cfg.bloodStunMonster
+      : undefined,
+    targetZombieId,
+    shooterId: s.id,
+  };
+  if (forCrate) ctx.crateTargetedProjectiles.add(proj);
+  if (forPvp) ctx.pvpTargetedProjectiles.add(proj);
+  if (fromDoorGrate) ctx.doorGrateProjectiles.add(proj);
+  ctx.projectiles.push(proj);
+
+  const silentCrateShot = forCrate && s.isPlayer && ctx.hasPlayerContract('grave_robber');
+  if (isBloodBullet) {
+    // Strict trade-off: -12 HP self-damage (clamped to min 1 HP), backward recoil kick, and 1.5s weapon lock!
+    s.hp = Math.max(1, s.hp - cfg.bloodSelfDmg);
+    s.hitT = Math.max(s.hitT, 0.28);
+    s.weaponLockT = Math.max(s.weaponLockT ?? 0, cfg.bloodLockDur);
+    ctx.nav.moveWithCollision(
+      s,
+      -Math.cos(ang) * cfg.bloodRecoilDist,
+      -Math.sin(ang) * cfg.bloodRecoilDist,
+      ctx.rooms,
+      false,
+    );
+    ctx.shockwaves.push({
+      x: ox,
+      y: oy,
+      r: 8,
+      maxR: 58,
+      col: cfg.bloodCol,
+      a: 0.92,
+    });
+    ctx.spawnParticles(ox, oy, cfg.bloodCol, 14, 155);
+    if (s.isPlayer) {
+      ctx.audio.play('shotgun', 1.0);
+      ctx.shake = Math.max(ctx.shake, 6.5);
+      ctx.spawnFloat(s.x, s.y - 36, `BLOOD BULLET 400%! -${cfg.bloodSelfDmg} HP`, '#ef4444');
+      ctx.forceHudSync = true;
+    }
+    if (!silentCrateShot) {
+      ctx.emitNoiseRipple(ox, oy, cfg.bloodNoiseRadius, cfg.bloodCol, s.id);
+    }
+  } else {
+    if (s.isPlayer) {
+      ctx.audio.play('turret', manual ? 0.8 : 0.6);
+      if (manual) ctx.shake = Math.max(ctx.shake, 1.8);
+    }
+    if (!silentCrateShot) {
+      ctx.emitNoiseRipple(ox, oy, cfg.silverNoiseRadius, cfg.silverCol, s.id);
+    }
+    ctx.spawnParticles(ox + Math.cos(ang) * 10, oy + Math.sin(ang) * 10, cfg.silverCol, 4, 100);
+  }
+
+  // Reload fresh 6-round cylinder with newly randomized Blood Bullet index once empty
+  if (state.ammoLeft <= 0) {
+    s.rouletteState = {
+      ammoLeft: cfg.cylinderSize,
+      chamberIdx: 0,
+      bloodIdx: Math.floor(Math.random() * cfg.cylinderSize),
+    };
+    if (s.isPlayer && !isBloodBullet) {
+      ctx.spawnFloat(s.x, s.y - 24, 'RELOADED (6)', '#cbd5e1');
+    }
+  }
+}
+
+function tryEngageBarbedWhip(
+  ctx: CombatSystemContext,
+  s: Survivor,
+  manual: boolean,
+): boolean {
+  const cfg = Config.WEAPONS.barbed_whip;
+  if (!s.alive || s.stunT > 0 || (s.weaponLockT ?? 0) > 0 || (s.dodgeT ?? 0) > 0) return false;
+  if (s.whipLatch) return true;
+  // Strict trade-off: cannot latch while actively moving
+  if (Math.hypot(s.vx, s.vy) > 0.12) return false;
+
+  const insideRoom = ctx.inOwnRoom(s);
+  const r = s.roomId !== null ? ctx.rooms[s.roomId] : null;
+  if (insideRoom && s.isSleeping && !(manual && s.isPlayer)) return false;
+
+  const ox = insideRoom && r ? r.door.x : s.x;
+  const oy = insideRoom && r ? r.door.y - 6 : s.y - 12;
+  const maxR = cfg.latchRange;
+
+  let bestKind: 'monster' | 'zombie' | 'survivor' | null = null;
+  let bestId: string | number = '';
+  let bestDist: number = maxR;
+  let bestX = 0;
+  let bestY = 0;
+
+  // Single-target priority: nearest valid living enemy (Zombie, Monster, or rival Survivor)
+  for (let zi = 0; zi < ctx.zombies.length; zi++) {
+    const z = ctx.zombies[zi];
+    if (!z.alive || z.hp <= 0) continue;
+    const d = Math.hypot(z.x - ox, z.y - oy);
+    if (d > bestDist) continue;
+    if (!insideRoom && ctx.isSegmentBlockedByWallOrClosedDoor(ox, oy, z.x, z.y)) continue;
+    bestDist = d;
+    bestKind = 'zombie';
+    bestId = z.id;
+    bestX = z.x;
+    bestY = z.y - 8;
+  }
+
+  const m = ctx.monster;
+  if (ctx.phase !== 'PREP' && m && m.hp > 0) {
+    const allowDoorMonster = !insideRoom || ctx.phase === 'NIGHT';
+    if (allowDoorMonster) {
+      const md = Math.hypot(m.x - ox, m.y - oy);
+      if (
+        md <= bestDist &&
+        (insideRoom || !ctx.isSegmentBlockedByWallOrClosedDoor(ox, oy, m.x, m.y - 12))
+      ) {
+        bestDist = md;
+        bestKind = 'monster';
+        bestId = m.id;
+        bestX = m.x;
+        bestY = m.y - 14;
+      }
+    }
+  }
+
+  if (s.isPlayer && manual && ctx.phase !== 'PREP') {
+    const rival = ctx.findNearestPvpSurvivor(s, ox, oy, bestDist);
+    if (rival) {
+      const rd = Math.hypot(rival.x - ox, rival.y - oy);
+      if (rd <= bestDist) {
+        bestDist = rd;
+        bestKind = 'survivor';
+        bestId = rival.id;
+        bestX = rival.x;
+        bestY = rival.y - 10;
+      }
+    }
+  }
+
+  if (bestKind !== null) {
+    s.whipLatch = {
+      targetKind: bestKind,
+      targetId: bestId,
+      holdT: 0,
+      tickAcc: 0,
+      tx: bestX,
+      ty: bestY,
+    };
+    s.moveVelX = 0;
+    s.moveVelY = 0;
+    s.path = [];
+    s.facing = bestX >= s.x ? 1 : -1;
+    s.aimAngle = Math.atan2(bestY - oy, bestX - ox);
+    s.fireT = 0.2;
+    if (s.isPlayer) {
+      ctx.audio.play('click', 0.65);
+    }
+    // Strictly SILENT (0 sound ripple!) — NEVER emits noise ripple!
+    ctx.spawnParticles(bestX, bestY, cfg.col, 5, 75);
+    return true;
+  }
+
+  // Fallback: silent single-target snap against nearest Forest Crate or Unclaimed Room Prop (no root)
+  if (!insideRoom && s.shootCd <= 0) {
+    const nearProp = isPointInForest(s.x, s.y)
+      ? ctx.findNearestForestCrate(ox, oy, maxR)
+      : ctx.findNearestUnclaimedProp(ox, oy, maxR);
+    if (nearProp) {
+      s.shootCd = cfg.crateSnapCd;
+      s.fireT = 0.16;
+      s.facing = nearProp.x >= s.x ? 1 : -1;
+      s.aimAngle = Math.atan2(nearProp.y - oy, nearProp.x - ox);
+      if ('zone' in nearProp) {
+        ctx.applyDamageToForestCrate(nearProp, cfg.crateSnapDmg, s.id);
+      } else {
+        ctx.applyDamageToUnclaimedProp(nearProp, cfg.crateSnapDmg, s.id);
+      }
+      ctx.spawnParticles(nearProp.x, nearProp.y, cfg.col, 5, 80);
+      return true;
+    }
+  }
+  return false;
+}
+
+function fireFlamethrowerConeTick(
+  ctx: CombatSystemContext,
+  s: Survivor,
+  fuelDt: number,
+  manual: boolean,
+): boolean {
+  const cfg = Config.WEAPONS.flamethrower;
+  if (!s.alive || s.stunT > 0 || (s.weaponLockT ?? 0) > 0) return false;
+  const insideRoom = ctx.inOwnRoom(s);
+  const r = s.roomId !== null ? ctx.rooms[s.roomId] : null;
+  if (insideRoom && s.isSleeping && !(manual && s.isPlayer)) return false;
+
+  // Strict Cash-fuel trade-off: burns $15 Cash/sec; cannot fire at $0 Cash!
+  if (s.cash <= 0) {
+    s.flameActiveT = 0;
+    if (s.isPlayer && (s.flameNoFuelToastT ?? 0) <= 0) {
+      s.flameNoFuelToastT = 1.1;
+      ctx.audio.play('click', 0.55);
+      ctx.spawnFloat(s.x, s.y - 26, 'OUT OF FUEL ($0)', '#fb7185');
+    }
     return false;
   }
 
-  const isRifle = s.isPlayer && ctx.activeEquippedWeapon === 'rifle';
+  if (fuelDt > 0) {
+    s.flameFuelAcc = (s.flameFuelAcc ?? 0) + cfg.cashPerSec * fuelDt;
+    if (s.flameFuelAcc >= 1) {
+      const spend = Math.min(s.cash, Math.floor(s.flameFuelAcc));
+      s.cash = Math.max(0, s.cash - spend);
+      s.flameFuelAcc -= spend;
+    }
+  }
+
+  const ox = insideRoom && r ? r.door.x : s.x + s.facing * 10;
+  const oy = insideRoom && r ? r.door.y - 6 : s.y - 12;
+  const coneRange = insideRoom ? cfg.range + 25 : cfg.range;
+
+  // Aim cone toward nearest threat in range if present, otherwise along survivor aim / door outward normal
+  let aimAng = insideRoom && r ? (r.side === 'left' ? 0 : Math.PI) : getSurvivorAimAngle(s);
+  let nearestD = coneRange + 14;
+  for (let zi = 0; zi < ctx.zombies.length; zi++) {
+    const z = ctx.zombies[zi];
+    if (!z.alive || z.hp <= 0) continue;
+    const d = Math.hypot(z.x - ox, z.y - oy);
+    if (d < nearestD && (insideRoom || !ctx.isSegmentBlockedByWallOrClosedDoor(ox, oy, z.x, z.y))) {
+      nearestD = d;
+      aimAng = Math.atan2(z.y - oy, z.x - ox);
+    }
+  }
+  const m = ctx.monster;
+  if (ctx.phase !== 'PREP' && m && m.hp > 0 && (!insideRoom || ctx.phase === 'NIGHT')) {
+    const md = Math.hypot(m.x - ox, m.y - oy);
+    if (md < nearestD && (insideRoom || !ctx.isSegmentBlockedByWallOrClosedDoor(ox, oy, m.x, m.y - 12))) {
+      nearestD = md;
+      aimAng = Math.atan2(m.y - 12 - oy, m.x - ox);
+    }
+  }
+  if (nearestD > coneRange && !insideRoom) {
+    const nearProp = isPointInForest(s.x, s.y)
+      ? ctx.findNearestForestCrate(ox, oy, coneRange)
+      : ctx.findNearestUnclaimedProp(ox, oy, coneRange);
+    if (nearProp) {
+      aimAng = Math.atan2(nearProp.y - oy, nearProp.x - ox);
+    }
+  }
+
+  s.aimAngle = aimAng;
+  s.facing = Math.cos(aimAng) >= 0 ? 1 : -1;
+  s.fireT = 0.18;
+  s.flameActiveT = 0.22;
+
+  const lvMult = getWeaponLevelDmgMult(s.gunLv);
+  const dmgMult = s.isPlayer ? ctx.getPlayerWeaponDamageMult() : 1;
+  const perfectEmpower = (s.perfectBuffT ?? 0) > 0;
+  const counterMult = perfectEmpower ? PERFECT_DODGE_DMG_MULT : 1;
+  if (perfectEmpower) {
+    s.perfectBuffT = 0;
+    ctx.spawnFloat(s.x, s.y - 34, 'INFERNO CRIT!', '#fb923c');
+  }
+  const tickDmg = Math.max(
+    2,
+    Math.round(cfg.directDps * cfg.tickInterval * lvMult * dmgMult * counterMult),
+  );
+  const burnDps = Math.max(8, Math.round(cfg.burnDps * lvMult * dmgMult));
+
+  // Hit ALL zombies inside the short cone & ignite with strong burning DoT!
+  for (let zi = 0; zi < ctx.zombies.length; zi++) {
+    const z = ctx.zombies[zi];
+    if (!z.alive || z.hp <= 0) continue;
+    const dx = z.x - ox;
+    const dy = z.y - 8 - oy;
+    const d = Math.hypot(dx, dy);
+    if (d > coneRange + z.radius) continue;
+    const angTo = Math.atan2(dy, dx);
+    if (d > 28 && Math.abs(normalizeAngleDelta(angTo, aimAng)) > cfg.coneHalfAngle) continue;
+    if (!insideRoom && ctx.isSegmentBlockedByWallOrClosedDoor(ox, oy, z.x, z.y)) continue;
+
+    ctx.applyDamageToZombie(z, tickDmg, s.id, 0, 0, 'gun');
+    if (z.alive) {
+      z.burnT = Math.max(z.burnT ?? 0, cfg.burnDur);
+      z.burnDps = Math.max(z.burnDps ?? 0, burnDps);
+      z.burnFromPlayer = s.isPlayer;
+      z.burnShooterId = s.id;
+    }
+  }
+
+  // Hit Monster inside cone & ignite Monster burnT DoT!
+  if (ctx.phase !== 'PREP' && m && m.hp > 0 && (!insideRoom || ctx.phase === 'NIGHT')) {
+    const dx = m.x - ox;
+    const dy = m.y - 12 - oy;
+    const d = Math.hypot(dx, dy);
+    const angTo = Math.atan2(dy, dx);
+    if (
+      d <= coneRange + m.radius &&
+      (d <= 34 || Math.abs(normalizeAngleDelta(angTo, aimAng)) <= cfg.coneHalfAngle) &&
+      (insideRoom || !ctx.isSegmentBlockedByWallOrClosedDoor(ox, oy, m.x, m.y - 12))
+    ) {
+      ctx.monsterDmgOpts.knockbackX = 0;
+      ctx.monsterDmgOpts.knockbackY = 0;
+      ctx.monsterDmgOpts.particleCol = '#f97316';
+      ctx.monsterDmgOpts.fromFirearm = true;
+      ctx.monsterDmgOpts.fromTurretOrGun = true;
+      applyDamageToMonster(ctx, tickDmg, s.isPlayer, ctx.monsterDmgOpts);
+      if (m.hp > 0) {
+        m.burnT = Math.max(m.burnT, cfg.burnDur);
+        m.burnDps = Math.max(m.burnDps, burnDps);
+        m.burnFromPlayer = s.isPlayer;
+      }
+    }
+  }
+
+  // Hit rival Survivors inside cone when manual & non-PREP
+  if (s.isPlayer && manual && ctx.phase !== 'PREP') {
+    for (let si = 0; si < ctx.survivors.length; si++) {
+      const other = ctx.survivors[si];
+      if (!other.alive || other.id === s.id) continue;
+      if (ctx.isSurvivorProtectedFromPoint(other, ox, oy)) continue;
+      const dx = other.x - ox;
+      const dy = other.y - 8 - oy;
+      const d = Math.hypot(dx, dy);
+      if (d > coneRange + other.radius) continue;
+      if (d > 28 && Math.abs(normalizeAngleDelta(Math.atan2(dy, dx), aimAng)) > cfg.coneHalfAngle) {
+        continue;
+      }
+      applyDamageToSurvivor(ctx, other, tickDmg, s.id, 0, 0, '#f97316');
+    }
+  }
+
+  // Melt Forest Crates & Unclaimed Room Props inside cone
+  if (!insideRoom) {
+    const crateDmg = Math.max(2, cfg.crateDps * cfg.tickInterval);
+    if (isPointInForest(s.x, s.y)) {
+      for (let ci = 0; ci < ctx.forestCrates.length; ci++) {
+        const fc = ctx.forestCrates[ci];
+        if (fc.broken || fc.hp <= 0) continue;
+        const d = Math.hypot(fc.x - ox, fc.y - oy);
+        if (d > coneRange + fc.radius) continue;
+        if (d > 28 && Math.abs(normalizeAngleDelta(Math.atan2(fc.y - oy, fc.x - ox), aimAng)) > cfg.coneHalfAngle) {
+          continue;
+        }
+        ctx.applyDamageToForestCrate(fc, crateDmg, s.id);
+      }
+    }
+    for (let pi = 0; pi < ctx.unclaimedProps.length; pi++) {
+      const pr = ctx.unclaimedProps[pi];
+      if (pr.broken || pr.hp <= 0) continue;
+      const d = Math.hypot(pr.x - ox, pr.y - oy);
+      if (d > coneRange + pr.radius) continue;
+      if (d > 28 && Math.abs(normalizeAngleDelta(Math.atan2(pr.y - oy, pr.x - ox), aimAng)) > cfg.coneHalfAngle) {
+        continue;
+      }
+      ctx.applyDamageToUnclaimedProp(pr, crateDmg, s.id);
+    }
+  }
+
+  // Flame cone particles + moderate flame noise ripple
+  for (let p = 0; p < 3; p++) {
+    const spread = (Math.random() - 0.5) * cfg.coneHalfAngle * 1.7;
+    const dist = 24 + Math.random() * (coneRange - 24);
+    const fx = ox + Math.cos(aimAng + spread) * dist;
+    const fy = oy + Math.sin(aimAng + spread) * dist;
+    ctx.spawnParticles(fx, fy, p === 0 ? '#facc15' : p === 1 ? '#f97316' : '#ef4444', 1, 85);
+  }
+  ctx.emitNoiseRipple(ox, oy, cfg.noiseRadius, cfg.col, s.id);
+  return true;
+}
+
+export function updateSurvivorWeaponSystems(
+  ctx: CombatSystemContext,
+  s: Survivor,
+  dt: number,
+  wantsAutoFire: boolean,
+  wantsManualFire: boolean,
+): void {
+  if ((s.weaponLockT ?? 0) > 0) {
+    s.weaponLockT = Math.max(0, (s.weaponLockT ?? 0) - dt);
+  }
+  if ((s.flameActiveT ?? 0) > 0) {
+    s.flameActiveT = Math.max(0, (s.flameActiveT ?? 0) - dt);
+  }
+  if ((s.flameNoFuelToastT ?? 0) > 0) {
+    s.flameNoFuelToastT = Math.max(0, (s.flameNoFuelToastT ?? 0) - dt);
+  }
+
+  const activeWeapon = getActiveWeaponId(s, ctx.activeEquippedWeapon);
+
+  // 1. Barbed Whip active latch step (roots player; instant cancel on move/dodge/swap/target break; 0 sound ripple!)
+  if (s.whipLatch) {
+    const latch = s.whipLatch;
+    const moved = Math.hypot(s.vx, s.vy) > 0.12;
+    const releasedManual = !wantsAutoFire && !wantsManualFire;
+    if (
+      activeWeapon !== 'barbed_whip' ||
+      moved ||
+      (s.dodgeT ?? 0) > 0 ||
+      s.stunT > 0 ||
+      s.isSleeping ||
+      (s.weaponLockT ?? 0) > 0 ||
+      releasedManual
+    ) {
+      cancelWhipLatch(s);
+    } else {
+      const cfg = Config.WEAPONS.barbed_whip;
+      const insideRoom = ctx.inOwnRoom(s);
+      const r = s.roomId !== null ? ctx.rooms[s.roomId] : null;
+      const ox = insideRoom && r ? r.door.x : s.x;
+      const oy = insideRoom && r ? r.door.y - 6 : s.y - 12;
+
+      let targetAlive = false;
+      let tx = latch.tx;
+      let ty = latch.ty;
+      let targetZombie: WoodlandZombie | null = null;
+      let targetMonster: Monster | null = null;
+      let targetSurv: Survivor | null = null;
+
+      if (latch.targetKind === 'zombie') {
+        for (let zi = 0; zi < ctx.zombies.length; zi++) {
+          const z = ctx.zombies[zi];
+          if (z.id === latch.targetId && z.alive && z.hp > 0) {
+            targetZombie = z;
+            tx = z.x;
+            ty = z.y - 8;
+            targetAlive = true;
+            break;
+          }
+        }
+      } else if (latch.targetKind === 'monster') {
+        const m = ctx.monster;
+        if (m && m.id === latch.targetId && m.hp > 0 && ctx.phase !== 'PREP') {
+          targetMonster = m;
+          tx = m.x;
+          ty = m.y - 14;
+          targetAlive = true;
+        }
+      } else if (latch.targetKind === 'survivor') {
+        for (let si = 0; si < ctx.survivors.length; si++) {
+          const other = ctx.survivors[si];
+          if (other.id === latch.targetId && other.alive && other.hp > 0) {
+            targetSurv = other;
+            tx = other.x;
+            ty = other.y - 10;
+            targetAlive = !ctx.isSurvivorProtectedFromPoint(other, ox, oy);
+            break;
+          }
+        }
+      }
+
+      const dist = Math.hypot(tx - ox, ty - oy);
+      const losBlocked = !insideRoom && ctx.isSegmentBlockedByWallOrClosedDoor(ox, oy, tx, ty);
+      if (!targetAlive || dist > cfg.breakRange || losBlocked) {
+        cancelWhipLatch(s);
+      } else {
+        // Keep player strictly rooted in place while latched
+        s.moveVelX = 0;
+        s.moveVelY = 0;
+        s.path = [];
+        s.facing = tx >= s.x ? 1 : -1;
+        s.aimAngle = Math.atan2(ty - oy, tx - ox);
+        s.fireT = Math.max(s.fireT, 0.14);
+        latch.tx = tx;
+        latch.ty = ty;
+        latch.holdT += dt;
+        latch.tickAcc += dt;
+
+        // Immobilize Zone 1 zombies / slow Boss & Zone 2 enemies continuously while held
+        if (targetZombie) {
+          if (targetZombie.maxHp >= 260) {
+            targetZombie.slowT = Math.max(targetZombie.slowT ?? 0, cfg.bossSlowDur);
+            targetZombie.slowPct = Math.max(targetZombie.slowPct ?? 0, cfg.bossSlowPct);
+          } else {
+            targetZombie.stunT = Math.max(targetZombie.stunT ?? 0, cfg.zombieRootDur);
+          }
+        } else if (targetMonster) {
+          targetMonster.slowT = Math.max(targetMonster.slowT, cfg.bossSlowDur);
+          targetMonster.slowPct = Math.max(targetMonster.slowPct, cfg.bossSlowPct);
+        }
+
+        if (latch.tickAcc >= cfg.tickInterval) {
+          latch.tickAcc -= cfg.tickInterval;
+          const rampMult = Math.min(cfg.maxRampMult, 1 + latch.holdT * cfg.rampPerSec);
+          const lvMult = getWeaponLevelDmgMult(s.gunLv);
+          const dmgMult = s.isPlayer ? ctx.getPlayerWeaponDamageMult() : 1;
+          const tickDmg = Math.max(
+            2,
+            Math.round(cfg.baseDps * lvMult * rampMult * cfg.tickInterval * dmgMult),
+          );
+
+          if (targetZombie) {
+            ctx.applyDamageToZombie(targetZombie, tickDmg, s.id, 0, 0, 'gun');
+            if (!targetZombie.alive || targetZombie.hp <= 0) cancelWhipLatch(s);
+          } else if (targetMonster) {
+            ctx.monsterDmgOpts.knockbackX = 0;
+            ctx.monsterDmgOpts.knockbackY = 0;
+            ctx.monsterDmgOpts.particleCol = cfg.col;
+            ctx.monsterDmgOpts.fromFirearm = true;
+            ctx.monsterDmgOpts.fromTurretOrGun = true;
+            applyDamageToMonster(ctx, tickDmg, s.isPlayer, ctx.monsterDmgOpts);
+            if (targetMonster.hp <= 0) cancelWhipLatch(s);
+          } else if (targetSurv) {
+            applyDamageToSurvivor(ctx, targetSurv, tickDmg, s.id, 0, 0, cfg.col);
+            if (!targetSurv.alive || targetSurv.hp <= 0) cancelWhipLatch(s);
+          }
+
+          // Silent crimson lash sparks (ZERO sound ripple!)
+          const midX = ox + (tx - ox) * 0.55;
+          const midY = oy + (ty - oy) * 0.55;
+          ctx.spawnParticles(midX, midY, cfg.col, 1, 55);
+          ctx.spawnParticles(tx, ty, rampMult >= 2.2 ? '#fde047' : cfg.col, 2, 75);
+        }
+      }
+    }
+  }
+
+  // 2. Flamethrower continuous cone spray + exact $15/s Cash fuel burn
+  if (
+    activeWeapon === 'flamethrower' &&
+    (s.weaponLockT ?? 0) <= 0 &&
+    s.stunT <= 0 &&
+    !s.isSleeping
+  ) {
+    const cfg = Config.WEAPONS.flamethrower;
+    let shouldSpray = wantsManualFire;
+    if (!shouldSpray && wantsAutoFire && s.cash > 0) {
+      const insideRoom = ctx.inOwnRoom(s);
+      const r = s.roomId !== null ? ctx.rooms[s.roomId] : null;
+      const ox = insideRoom && r ? r.door.x : s.x;
+      const oy = insideRoom && r ? r.door.y - 6 : s.y - 12;
+      const checkRange = insideRoom ? cfg.range + 25 : cfg.range + 10;
+      const m = ctx.monster;
+      const hasMonster =
+        ctx.phase !== 'PREP' &&
+        (!insideRoom || ctx.phase === 'NIGHT') &&
+        Boolean(m && m.hp > 0 && Math.hypot(m.x - ox, m.y - oy) <= checkRange);
+      const hasZombie = ctx.findNearestZombie(ox, oy, checkRange) !== null;
+      const hasProp =
+        !insideRoom &&
+        (isPointInForest(s.x, s.y)
+          ? ctx.findNearestForestCrate(ox, oy, checkRange) !== null
+          : ctx.findNearestUnclaimedProp(ox, oy, checkRange) !== null);
+      shouldSpray = hasMonster || hasZombie || hasProp;
+    }
+
+    if (shouldSpray) {
+      if (s.cash <= 0) {
+        s.flameActiveT = 0;
+        if (s.isPlayer && wantsManualFire && (s.flameNoFuelToastT ?? 0) <= 0) {
+          s.flameNoFuelToastT = 1.1;
+          ctx.audio.play('click', 0.55);
+          ctx.spawnFloat(s.x, s.y - 26, 'OUT OF FUEL ($0)', '#fb7185');
+        }
+      } else {
+        // Exact continuous $15 Cash/second fuel burn
+        s.flameFuelAcc = (s.flameFuelAcc ?? 0) + cfg.cashPerSec * dt;
+        if (s.flameFuelAcc >= 1) {
+          const spend = Math.min(s.cash, Math.floor(s.flameFuelAcc));
+          s.cash = Math.max(0, s.cash - spend);
+          s.flameFuelAcc -= spend;
+        }
+        s.flameActiveT = 0.22;
+        s.flameTickAcc = (s.flameTickAcc ?? 0) + dt;
+        if (s.flameTickAcc >= cfg.tickInterval) {
+          s.flameTickAcc -= cfg.tickInterval;
+          fireFlamethrowerConeTick(ctx, s, 0, wantsManualFire);
+        }
+      }
+    } else {
+      s.flameTickAcc = Math.min(s.flameTickAcc ?? 0, cfg.tickInterval * 0.5);
+    }
+  }
+}
+
+export function updateZombieBurns(ctx: CombatSystemContext, dt: number): void {
+  for (let zi = 0; zi < ctx.zombies.length; zi++) {
+    const z = ctx.zombies[zi];
+    if (!z.alive || z.hp <= 0 || (z.burnT ?? 0) <= 0) continue;
+    z.burnT = Math.max(0, (z.burnT ?? 0) - dt);
+    z.burnTickAcc = (z.burnTickAcc ?? 0) + dt;
+    z.burnFxT = (z.burnFxT ?? 0) - dt;
+    if (z.burnFxT <= 0) {
+      z.burnFxT = 0.14;
+      ctx.spawnParticles(z.x, z.y - 10, '#f97316', 1, 45);
+    }
+    if (z.burnTickAcc >= 0.25) {
+      z.burnTickAcc -= 0.25;
+      const burnDmg = Math.max(1, (z.burnDps ?? Config.WEAPONS.flamethrower.burnDps) * 0.25);
+      ctx.applyDamageToZombie(z, burnDmg, z.burnShooterId, 0, 0, 'other');
+    }
+    if ((z.burnT ?? 0) <= 0) {
+      z.burnDps = 0;
+    }
+  }
+}
+
+export function tryFireShotgun(ctx: CombatSystemContext, s: Survivor, manual: boolean): boolean {
+  if (!s.alive || s.stunT > 0 || (s.weaponLockT ?? 0) > 0) {
+    return false;
+  }
+
+  const weaponId = getActiveWeaponId(s, ctx.activeEquippedWeapon);
+  if (!s.isPlayer && s.gunLv <= 0) return false;
+  if (s.isPlayer && s.gunLv <= 0 && !s.weaponSlots) return false;
+
+  // Special continuous/latch weapons route directly to their specialized handlers
+  if (weaponId === 'barbed_whip') {
+    return tryEngageBarbedWhip(ctx, s, manual);
+  }
+  if (weaponId === 'flamethrower') {
+    if (s.shootCd > 0) return false;
+    const cfg = Config.WEAPONS.flamethrower;
+    s.shootCd = cfg.tickInterval;
+    return fireFlamethrowerConeTick(ctx, s, cfg.tickInterval, manual);
+  }
+
+  if (s.shootCd > 0) {
+    return false;
+  }
+
+  const fireWeaponAt = (
+    ox: number,
+    oy: number,
+    tx: number,
+    ty: number,
+    targetZombieId?: number,
+    forCrate = false,
+    forPvp = false,
+    fromDoorGrate = false,
+  ): void => {
+    switch (weaponId) {
+      case 'pistol':
+        firePistolRound(ctx, s, ox, oy, tx, ty, manual, targetZombieId, forCrate, forPvp, fromDoorGrate);
+        break;
+      case 'rifle':
+        fireRifleRound(ctx, s, ox, oy, tx, ty, manual, targetZombieId, forCrate, forPvp, fromDoorGrate);
+        break;
+      case 'devils_roulette':
+        fireDevilsRouletteShot(
+          ctx,
+          s,
+          ox,
+          oy,
+          tx,
+          ty,
+          manual,
+          targetZombieId,
+          forCrate,
+          forPvp,
+          fromDoorGrate,
+        );
+        break;
+      case 'shotgun':
+      default:
+        fireShotgunPellets(
+          ctx,
+          s,
+          ox,
+          oy,
+          tx,
+          ty,
+          manual,
+          targetZombieId,
+          forCrate,
+          forPvp,
+          fromDoorGrate,
+        );
+        break;
+    }
+  };
+
+  const rangeAuto =
+    weaponId === 'rifle'
+      ? Config.WEAPONS.rifle.autoRange
+      : weaponId === 'devils_roulette'
+        ? Config.WEAPONS.devils_roulette.autoRange
+        : weaponId === 'pistol'
+          ? Config.WEAPONS.pistol.autoRange
+          : Config.WEAPONS.shotgun.autoRange;
+  const rangeManual =
+    weaponId === 'rifle'
+      ? Config.WEAPONS.rifle.manualRange
+      : weaponId === 'devils_roulette'
+        ? Config.WEAPONS.devils_roulette.manualRange
+        : weaponId === 'pistol'
+          ? Config.WEAPONS.pistol.manualRange
+          : Config.WEAPONS.shotgun.manualRange;
+
   const insideRoom = ctx.inOwnRoom(s);
   const r = s.roomId !== null ? ctx.rooms[s.roomId] : null;
   const m = ctx.monster;
@@ -369,13 +1310,7 @@ export function tryFireShotgun(ctx: CombatSystemContext, s: Survivor, manual: bo
 
   // 1. Outside room (or open combat): target nearest Zombie, rival Survivor (PvP), Monster, or Forest Crate
   if (!insideRoom && !s.isSleeping) {
-    const combatRange = isRifle
-      ? manual
-        ? RIFLE_MANUAL_RANGE
-        : RIFLE_AUTO_RANGE
-      : manual
-        ? 235
-        : Config.WOODS_SHOTGUN_AUTO_RANGE;
+    const combatRange = manual ? rangeManual : rangeAuto;
 
     let nearZombie: WoodlandZombie | null = null;
     if (manual && s.isPlayer) {
@@ -405,8 +1340,7 @@ export function tryFireShotgun(ctx: CombatSystemContext, s: Survivor, manual: bo
       m &&
       m.hp > 0 &&
       ctx.isSegmentBlockedByWallOrClosedDoor(ox, oy, m.x, m.y - 12);
-    const monsterInRange =
-      !monsterBlocked && monsterDist <= (isRifle ? RIFLE_MANUAL_RANGE : 240);
+    const monsterInRange = !monsterBlocked && monsterDist <= Math.max(240, rangeManual);
     const zombieDist = nearZombie ? Math.hypot(nearZombie.x - ox, nearZombie.y - oy) : Infinity;
     const rivalDist = nearRival ? Math.hypot(nearRival.x - ox, nearRival.y - oy) : Infinity;
 
@@ -416,42 +1350,12 @@ export function tryFireShotgun(ctx: CombatSystemContext, s: Survivor, manual: bo
       zombieDist <= rivalDist &&
       (!monsterInRange || zombieDist <= monsterDist)
     ) {
-      if (isRifle) {
-        fireRifleRound(ctx, s, ox, oy, nearZombie.x, nearZombie.y - 10, manual, nearZombie.id);
-      } else {
-        fireShotgunPellets(ctx, s, ox, oy, nearZombie.x, nearZombie.y - 10, manual, nearZombie.id);
-      }
+      fireWeaponAt(ox, oy, nearZombie.x, nearZombie.y - 10, nearZombie.id);
       return true;
     }
 
     if (nearRival && (!monsterInRange || rivalDist <= monsterDist)) {
-      if (isRifle) {
-        fireRifleRound(
-          ctx,
-          s,
-          ox,
-          oy,
-          nearRival.x,
-          nearRival.y - 10,
-          manual,
-          undefined,
-          false,
-          true,
-        );
-      } else {
-        fireShotgunPellets(
-          ctx,
-          s,
-          ox,
-          oy,
-          nearRival.x,
-          nearRival.y - 10,
-          manual,
-          undefined,
-          false,
-          true,
-        );
-      }
+      fireWeaponAt(ox, oy, nearRival.x, nearRival.y - 10, undefined, false, true);
       return true;
     }
 
@@ -460,21 +1364,7 @@ export function tryFireShotgun(ctx: CombatSystemContext, s: Survivor, manual: bo
         ? ctx.findNearestForestCrate(ox, oy, combatRange)
         : ctx.findNearestUnclaimedProp(ox, oy, combatRange);
       if (nearProp) {
-        if (isRifle) {
-          fireRifleRound(ctx, s, ox, oy, nearProp.x, nearProp.y, manual, undefined, true);
-        } else {
-          fireShotgunPellets(
-            ctx,
-            s,
-            ox,
-            oy,
-            nearProp.x,
-            nearProp.y,
-            manual,
-            undefined,
-            true,
-          );
-        }
+        fireWeaponAt(ox, oy, nearProp.x, nearProp.y, undefined, true);
         return true;
       }
     }
@@ -485,22 +1375,7 @@ export function tryFireShotgun(ctx: CombatSystemContext, s: Survivor, manual: bo
     const intruder =
       s.isPlayer && ctx.phase !== 'PREP' ? ctx.findNearestPvpSurvivor(s, ox, oy, 220) : null;
     if (intruder) {
-      if (isRifle) {
-        fireRifleRound(ctx, s, ox, oy, intruder.x, intruder.y - 10, manual, undefined, false, true);
-      } else {
-        fireShotgunPellets(
-          ctx,
-          s,
-          ox,
-          oy,
-          intruder.x,
-          intruder.y - 10,
-          manual,
-          undefined,
-          false,
-          true,
-        );
-      }
+      fireWeaponAt(ox, oy, intruder.x, intruder.y - 10, undefined, false, true);
       return true;
     }
     if (r && ctx.phase !== 'PREP') {
@@ -511,35 +1386,7 @@ export function tryFireShotgun(ctx: CombatSystemContext, s: Survivor, manual: bo
         : Config.SHOTGUN_DOOR_AUTO_RANGE;
       const doorZombie = ctx.findNearestZombie(doorOx, doorOy, doorRange);
       if (doorZombie) {
-        if (isRifle) {
-          fireRifleRound(
-            ctx,
-            s,
-            doorOx,
-            doorOy,
-            doorZombie.x,
-            doorZombie.y - 8,
-            manual,
-            doorZombie.id,
-            false,
-            false,
-            true,
-          );
-        } else {
-          fireShotgunPellets(
-            ctx,
-            s,
-            doorOx,
-            doorOy,
-            doorZombie.x,
-            doorZombie.y - 8,
-            manual,
-            doorZombie.id,
-            false,
-            false,
-            true,
-          );
-        }
+        fireWeaponAt(doorOx, doorOy, doorZombie.x, doorZombie.y - 8, doorZombie.id, false, false, true);
         return true;
       }
     }
@@ -552,26 +1399,18 @@ export function tryFireShotgun(ctx: CombatSystemContext, s: Survivor, manual: bo
       const outNorm = r.side === 'left' ? 1 : -1;
       const doorOx = r.door.x;
       const doorOy = r.door.y - 6;
-      const tx = doorOx + outNorm * 145;
-      const ty = doorOy;
-      if (isRifle) {
-        fireRifleRound(ctx, s, doorOx, doorOy, tx, ty, true, undefined, false, false, true);
-      } else {
-        fireShotgunPellets(ctx, s, doorOx, doorOy, tx, ty, true, undefined, false, false, true);
-      }
+      fireWeaponAt(doorOx, doorOy, doorOx + outNorm * 145, doorOy, undefined, false, false, true);
       return true;
     }
     const fallbackAng = getSurvivorAimAngle(s);
-    const freeRange = isRifle ? RIFLE_MANUAL_RANGE : 225;
     const freeOx = s.x + Math.cos(fallbackAng) * 12;
     const freeOy = s.y - 12 + Math.sin(fallbackAng) * 6;
-    const tx = freeOx + Math.cos(fallbackAng) * freeRange;
-    const ty = freeOy + Math.sin(fallbackAng) * freeRange;
-    if (isRifle) {
-      fireRifleRound(ctx, s, freeOx, freeOy, tx, ty, true);
-    } else {
-      fireShotgunPellets(ctx, s, freeOx, freeOy, tx, ty, true);
-    }
+    fireWeaponAt(
+      freeOx,
+      freeOy,
+      freeOx + Math.cos(fallbackAng) * rangeManual,
+      freeOy + Math.sin(fallbackAng) * rangeManual,
+    );
     return true;
   };
 
@@ -579,7 +1418,7 @@ export function tryFireShotgun(ctx: CombatSystemContext, s: Survivor, manual: bo
     return fireManualFallback();
   }
 
-  let maxRange = isRifle ? RIFLE_MANUAL_RANGE : 240;
+  let maxRange = Math.max(240, rangeManual);
   let fromDoorGrate = false;
   if (insideRoom) {
     if (ctx.phase !== 'NIGHT' || !r) return fireManualFallback();
@@ -601,23 +1440,7 @@ export function tryFireShotgun(ctx: CombatSystemContext, s: Survivor, manual: bo
     return fireManualFallback();
   }
 
-  if (isRifle) {
-    fireRifleRound(ctx, s, ox, oy, m.x, m.y - 14, manual, undefined, false, false, fromDoorGrate);
-  } else {
-    fireShotgunPellets(
-      ctx,
-      s,
-      ox,
-      oy,
-      m.x,
-      m.y - 14,
-      manual,
-      undefined,
-      false,
-      false,
-      fromDoorGrate,
-    );
-  }
+  fireWeaponAt(ox, oy, m.x, m.y - 14, undefined, false, false, fromDoorGrate);
   return true;
 }
 
@@ -634,8 +1457,9 @@ export function fireShotgunPellets(
   forPvp = false,
   fromDoorGrate = false,
 ): void {
+  const cfg = Config.WEAPONS.shotgun;
   const dist = Math.max(12, Math.hypot(targetX - ox, targetY - oy));
-  s.shootCd = Config.SHOTGUN_CD;
+  s.shootCd = cfg.cd;
   s.fireT = 0.24;
   s.facing = targetX >= ox ? 1 : -1;
   const botAimJitter = !s.isPlayer
@@ -644,7 +1468,7 @@ export function fireShotgunPellets(
   const baseAng = Math.atan2(targetY - oy, targetX - ox) + botAimJitter;
   s.aimAngle = baseAng;
 
-  const dmgMult = s.isPlayer ? ctx.getPlayerContractModifiers().damageMult : 1;
+  const dmgMult = s.isPlayer ? ctx.getPlayerWeaponDamageMult() : 1;
   const perfectEmpower = !forCrate && (s.perfectBuffT ?? 0) > 0;
   const counterMult = perfectEmpower ? PERFECT_DODGE_DMG_MULT : 1;
   if (perfectEmpower) {
@@ -653,17 +1477,12 @@ export function fireShotgunPellets(
     ctx.spawnParticles(ox, oy, '#38bdf8', 10, 140);
     ctx.shake = Math.max(ctx.shake, 4.8);
   }
-  const hasEquippedShotgun = s.isPlayer && ctx.activeEquippedWeapon === 'shotgun';
-  const closeBonus =
-    hasEquippedShotgun && dist <= SHOTGUN_GEAR_CLOSE_RANGE ? SHOTGUN_GEAR_CLOSE_MULT : 1;
+  const closeBonus = dist <= cfg.closeRange ? cfg.closeMult : 1;
   const totalDmg =
-    (Config.GUNS[s.gunLv]?.dmg ?? Config.GUNS[1].dmg) * dmgMult * closeBonus * counterMult;
-  const pellets = Config.SHOTGUN_PELLETS;
+    cfg.baseDmg * getWeaponLevelDmgMult(s.gunLv) * dmgMult * closeBonus * counterMult;
+  const pellets = cfg.pellets;
   const pelletDmg = totalDmg / pellets;
-  const totalKb =
-    (hasEquippedShotgun
-      ? SHOTGUN_GEAR_KNOCKBACK
-      : Math.min(13.5, Config.SHOTGUN_KNOCKBACK)) * (perfectEmpower ? 1.35 : 1);
+  const totalKb = (s.isPlayer ? cfg.knockback : Math.min(13.5, Config.SHOTGUN_KNOCKBACK)) * (perfectEmpower ? 1.35 : 1);
   const pelletKb = totalKb / pellets;
   const spreadAngles = forCrate
     ? !s.isPlayer
@@ -684,13 +1503,14 @@ export function fireShotgunPellets(
       py: oy,
       tx,
       ty,
-      speed: perfectEmpower ? 760 : 650,
+      speed: perfectEmpower ? 760 : cfg.projSpeed,
       dmg: pelletDmg,
-      col: perfectEmpower ? '#38bdf8' : '#fbbf24',
+      col: perfectEmpower ? '#38bdf8' : cfg.col,
       isPlayer: s.isPlayer,
       laser: false,
       knockback: pelletKb,
       source: 'shotgun',
+      weaponId: 'shotgun',
       targetZombieId,
       shooterId: s.id,
     };
@@ -704,8 +1524,10 @@ export function fireShotgunPellets(
     ctx.audio.play('shotgun');
     if (manual) ctx.shake = Math.max(ctx.shake, 3.2);
   }
-  // Emit local Sound Ripple for shotgun blasts in both Mansion corridors & Forest wings
-  ctx.emitNoiseRipple(ox, oy, 285, perfectEmpower ? '#38bdf8' : '#fbbf24', s.id);
+  // Emit loud local Sound Ripple for shotgun blasts (pulls Brutes!) unless Grave Robber silent crate shot
+  if (!(forCrate && s.isPlayer && ctx.hasPlayerContract('grave_robber'))) {
+    ctx.emitNoiseRipple(ox, oy, cfg.noiseRadius, perfectEmpower ? '#38bdf8' : cfg.col, s.id);
+  }
   ctx.spawnParticles(
     ox + Math.cos(baseAng) * 10,
     oy + Math.sin(baseAng) * 10,
@@ -725,7 +1547,9 @@ export function applyDamageToSurvivor(
   particleCol = '#fb7185',
 ): number {
   if (!target.alive || target.hp <= 0 || amount <= 0) return 0;
-  const dealt = Math.min(target.hp, amount);
+  const vulnMult = target.isPlayer ? ctx.getPlayerDamageTakenMult() : 1;
+  const scaledAmount = Math.max(1, Math.round(amount * vulnMult));
+  const dealt = Math.min(target.hp, scaledAmount);
   target.hp = Math.max(0, target.hp - dealt);
   target.hitT = 0.22;
 
@@ -755,9 +1579,16 @@ export function applyDamageToSurvivor(
   }
 
   if (target.hp <= 0) {
+    if (target.isPlayer && ctx.tryTriggerPhoenixSave('lethal_hit')) {
+      return dealt;
+    }
     const killerName = shooter ? shooter.name : 'a rival survivor';
     if (shooter && shooter.isPlayer) {
       ctx.stats.kills += 1;
+      if (ctx.hasPlayerContract('vampires_pact') && shooter.alive) {
+        shooter.hp = Math.min(shooter.maxHp, shooter.hp + 18);
+        ctx.spawnFloat(shooter.x, shooter.y - 34, '+18 HP', '#f43f5e');
+      }
       ctx.onEventFeed?.(`ELIMINATED ${target.name} in PvP! Loot their Emeralds!`, 'info');
     } else if (target.isPlayer) {
       ctx.onEventFeed?.(`Eliminated by ${killerName}!`, 'danger');
@@ -794,6 +1625,16 @@ export function applyDamageToMonster(
       : 1;
   let scaledAmount = firearmAdjusted * siegeArmorMult;
 
+  // Executioner's Oath: Player weapons +50% DMG vs Main Boss; Room turrets -40% DMG vs Main Boss
+  const hasExecOath = fromPlayer && ctx.hasPlayerContract('executioners_oath');
+  if (hasExecOath) {
+    if (opts?.fromFirearm) {
+      scaledAmount *= 1.5;
+    } else if (opts?.fromTurretOrGun) {
+      scaledAmount *= 0.6;
+    }
+  }
+
   // Bot-vs-Boss Protection: AI Survivor bot turrets & weapons may REPEL the Monster to defend their rooms,
   // NEVER melt or assassinate it off-screen! Human Player is always the decisive killer.
   let dealt: number;
@@ -820,6 +1661,14 @@ export function applyDamageToMonster(
 
   if (fromPlayer && ctx.playerRole === 'survivor') {
     ctx.stats.dmg += dealt;
+    if (hasExecOath && opts?.fromFirearm && dealt > 0 && m.maxHp > 0 && m.hp / m.maxHp < 0.3) {
+      const pSurv = ctx.getPlayerSurvivor();
+      if (pSurv && pSurv.alive && pSurv.hp < pSurv.maxHp) {
+        pSurv.hp = Math.min(pSurv.maxHp, pSurv.hp + 4);
+        ctx.spawnParticles(pSurv.x, pSurv.y - 10, '#4ade80', 3, 55);
+        ctx.spawnFloat(pSurv.x, pSurv.y - 30, '+4 HP', '#4ade80');
+      }
+    }
     if (opts?.fromFirearm) {
       for (let ri = 0; ri < ctx.rooms.length; ri++) {
         const rm = ctx.rooms[ri];
@@ -998,6 +1847,8 @@ export function triggerSurvivorDodge(ctx: CombatSystemContext, s: Survivor): boo
   s.isSleeping = false;
   s.path = [];
   s.claimRoomId = null;
+  cancelWhipLatch(s);
+  s.flameActiveT = 0;
   if (Math.abs(s.dodgeDirX) > 0.1) s.facing = s.dodgeDirX > 0 ? 1 : -1;
   s.aimAngle = Math.atan2(s.dodgeDirY, s.dodgeDirX);
 
@@ -1038,7 +1889,11 @@ export function triggerSurvivorDodge(ctx: CombatSystemContext, s: Survivor): boo
       }
     }
   }
-  if (perfectThreatX !== null && perfectThreatY !== null && s.isPlayer) {
+  const immediatePerfect = Boolean(perfectThreatX !== null && perfectThreatY !== null && s.isPlayer);
+  if (s.isPlayer) {
+    ctx.onPlayerDodgeStarted?.(immediatePerfect);
+  }
+  if (immediatePerfect && perfectThreatX !== null && perfectThreatY !== null) {
     triggerPerfectDodge(ctx, 'survivor', perfectThreatX, perfectThreatY);
   }
   return true;
@@ -1145,16 +2000,21 @@ export function triggerPerfectDodge(
   if (role === 'survivor') {
     const s = ctx.getPlayerSurvivor();
     if (!s || !s.alive || (s.perfectFlashT ?? 0) > 0.35) return;
+    ctx.onPlayerPerfectDodge?.();
+    const hasPhantomStep = ctx.hasPlayerContract('phantom_step');
     s.perfectBuffT = PERFECT_DODGE_BUFF_DUR;
     s.perfectFlashT = 0.65;
-    s.dodgeCd = Math.min(s.dodgeCd ?? SURVIVOR_DODGE_CD, SURVIVOR_DODGE_CD * 0.5);
+    s.dodgeCd = Math.min(
+      s.dodgeCd ?? SURVIVOR_DODGE_CD,
+      SURVIVOR_DODGE_CD * (hasPhantomStep ? 0.25 : 0.5),
+    );
     s.shootCd = 0; // Instant counter-shot ready!
     ctx.shockwaves.push({
       x: s.x,
       y: s.y - 6,
       r: 10,
-      maxR: 78,
-      col: '#38bdf8',
+      maxR: hasPhantomStep ? 135 : 78,
+      col: hasPhantomStep ? '#a855f7' : '#38bdf8',
       a: 0.95,
     });
     ctx.slashArcs.push({
@@ -1163,14 +2023,59 @@ export function triggerPerfectDodge(
       ang: Math.atan2(threatY - s.y, threatX - s.x),
       life: 0.28,
       maxLife: 0.28,
-      col: '#38bdf8',
+      col: hasPhantomStep ? '#c084fc' : '#38bdf8',
       radius: 34,
       spread: 1.5,
       kind: 'perfect',
     });
     ctx.spawnParticles(s.x, s.y - 8, '#38bdf8', 14, 165);
     ctx.spawnParticles(s.x, s.y - 8, '#fde047', 8, 130);
-    ctx.spawnFloat(s.x, s.y - 36, 'PERFECT DODGE!', '#38bdf8');
+
+    if (hasPhantomStep) {
+      const stunRadius = 135;
+      const stunDur = 1.2;
+      const m = ctx.monster;
+      if (m && m.hp > 0 && Math.hypot(m.x - s.x, m.y - s.y) <= stunRadius) {
+        m.stunT = Math.max(m.stunT, stunDur);
+        m.atkPhase = 'idle';
+        m.atkPhaseT = 0;
+        ctx.spawnFloat(m.x, m.y - 36, 'STUNNED 1.2s!', '#c084fc');
+      }
+      for (let zi = 0; zi < ctx.zombies.length; zi++) {
+        const z = ctx.zombies[zi];
+        if (!z.alive || z.hp <= 0) continue;
+        if (Math.hypot(z.x - s.x, z.y - s.y) <= stunRadius) {
+          z.stunT = Math.max(z.stunT ?? 0, stunDur);
+          z.atkPhase = 'idle';
+          z.atkPhaseT = 0;
+        }
+      }
+      ctx.stunNearbyZone2Monsters?.(s.x, s.y, stunRadius, stunDur);
+
+      const bonusCash = 35;
+      if (ctx.forestPickups.length < FOREST_PICKUPS_MAX_ACTIVE) {
+        const dropAng = Math.random() * Math.PI * 2;
+        ctx.forestPickups.push({
+          id: ctx.nextWoodsEntityId(),
+          x: s.x,
+          y: s.y,
+          vx: Math.cos(dropAng) * 58,
+          vy: Math.sin(dropAng) * 58,
+          kind: 'cash',
+          amount: bonusCash,
+          zone: 1,
+          collectDelay: 0.15,
+          collected: false,
+        });
+      } else {
+        s.cash += bonusCash;
+        ctx.stats.cash += bonusCash;
+      }
+      ctx.spawnParticles(s.x, s.y - 8, '#a855f7', 12, 150);
+      ctx.spawnFloat(s.x, s.y - 36, `PHANTOM STUN 1.2s · +$${bonusCash}`, '#c084fc');
+    } else {
+      ctx.spawnFloat(s.x, s.y - 36, 'PERFECT DODGE!', '#38bdf8');
+    }
   } else {
     const m = ctx.monster;
     if (!m || m.hp <= 0 || (m.perfectFlashT ?? 0) > 0.35) return;
@@ -1450,9 +2355,11 @@ export function resolveMonsterCleave(ctx: CombatSystemContext): void {
       m.perfectBuffT = 0;
       ctx.spawnFloat(m.x, m.y - 40, 'COUNTER CRIT!', '#fde047');
     }
+    const vulnMult = s.isPlayer ? ctx.getPlayerDamageTakenMult() : 1;
     const hitDmg = Math.round(
       dmg *
         counterMult *
+        vulnMult *
         ctx.monsterRaceEngine.consumeFalseSkinStrikeMultiplier(m, ctx.monsterRaceHooks),
     );
     s.hp -= hitDmg;
@@ -1481,6 +2388,9 @@ export function resolveMonsterCleave(ctx: CombatSystemContext): void {
     if (m.isPlayer) ctx.stats.dmg += hitDmg;
 
     if (s.hp <= 0) {
+      if (s.isPlayer && ctx.tryTriggerPhoenixSave('lethal_hit')) {
+        return;
+      }
       ctx.stats.kills++;
       ctx.hitstopTimer = Math.max(ctx.hitstopTimer, 0.085);
       ctx.spawnFloat(s.x, s.y - 32, `${s.name} ELIMINATED!`, '#f43f5e');
@@ -1659,6 +2569,9 @@ export function resolveMonsterCleave(ctx: CombatSystemContext): void {
       if (m.isPlayer) ctx.stats.dmg += actualDoorDmg;
 
       if (rm.doorHp <= 0) {
+        if (isPlayerRoom && ctx.tryTriggerPhoenixSave('door_breach')) {
+          return;
+        }
         rm.doorBroken = true;
         rm.sosActiveT = 0;
         rm.sosLastAttackedT = 0;
@@ -1771,8 +2684,9 @@ export function updateProjectiles(ctx: CombatSystemContext, dt: number): void {
         }
       }
       if (hitCrate) {
-        const crateDmg =
-          p.source === 'shotgun'
+        const crateDmg = p.isBloodBullet
+          ? SHOTGUN_CRATE_BLAST_DMG * 1.5
+          : p.source === 'shotgun'
             ? SHOTGUN_CRATE_BLAST_DMG / Config.SHOTGUN_PELLETS
             : STANDARD_CRATE_HIT_DMG;
         ctx.applyDamageToForestCrate(hitCrate, crateDmg, p.shooterId);
@@ -1797,8 +2711,9 @@ export function updateProjectiles(ctx: CombatSystemContext, dt: number): void {
         }
       }
       if (hitProp) {
-        const propDmg =
-          p.source === 'shotgun'
+        const propDmg = p.isBloodBullet
+          ? SHOTGUN_CRATE_BLAST_DMG * 1.5
+          : p.source === 'shotgun'
             ? SHOTGUN_CRATE_BLAST_DMG / Config.SHOTGUN_PELLETS
             : STANDARD_CRATE_HIT_DMG;
         ctx.applyDamageToUnclaimedProp(hitProp, propDmg, p.shooterId);
@@ -1937,6 +2852,13 @@ export function updateProjectiles(ctx: CombatSystemContext, dt: number): void {
           kbY = (kdy / kd) * p.knockback;
         }
         ctx.applyDamageToZombie(hitFreeZ, p.dmg, p.shooterId, kbX, kbY, 'gun');
+        if (hitFreeZ.alive && (p.stunDur ?? 0) > 0) {
+          hitFreeZ.stunT = Math.max(hitFreeZ.stunT ?? 0, p.stunDur!);
+        }
+        if (p.isBloodBullet) {
+          ctx.spawnParticles(hitFreeZ.x, hitFreeZ.y - 8, '#ef4444', 10, 140);
+          ctx.spawnFloat(hitFreeZ.x, hitFreeZ.y - 28, 'BLOOD CRIT!', '#ef4444');
+        }
         ctx.projectiles.splice(i, 1);
         continue;
       }
@@ -1988,6 +2910,13 @@ export function updateProjectiles(ctx: CombatSystemContext, dt: number): void {
             ctx.monsterDmgOpts.fromTurretOrGun =
               p.source === 'turret' || p.source === 'shotgun';
             applyDamageToMonster(ctx, p.dmg, p.isPlayer, ctx.monsterDmgOpts);
+            if (m.hp > 0 && (p.stunDur ?? 0) > 0) {
+              m.stunT = Math.max(m.stunT, p.stunDur!);
+            }
+            if (p.isBloodBullet) {
+              ctx.spawnParticles(m.x, m.y - 12, '#ef4444', 12, 150);
+              ctx.spawnFloat(m.x, m.y - 40, 'BLOOD CRIT!', '#ef4444');
+            }
           }
           ctx.projectiles.splice(i, 1);
           continue;
@@ -2040,6 +2969,13 @@ export function updateProjectiles(ctx: CombatSystemContext, dt: number): void {
               kbY,
               isRoomTurretProj ? 'turret' : 'gun',
             );
+            if (z.alive && (p.stunDur ?? 0) > 0) {
+              z.stunT = Math.max(z.stunT ?? 0, p.stunDur!);
+            }
+            if (p.isBloodBullet) {
+              ctx.spawnParticles(z.x, z.y - 8, '#ef4444', 10, 140);
+              ctx.spawnFloat(z.x, z.y - 28, 'BLOOD CRIT!', '#ef4444');
+            }
           } else {
             ctx.spawnParticles(p.tx, p.ty, '#94a3b8', 2, 45);
           }
@@ -2069,6 +3005,13 @@ export function updateProjectiles(ctx: CombatSystemContext, dt: number): void {
           ctx.monsterDmgOpts.fromTurretOrGun =
             p.source === 'turret' || p.source === 'shotgun';
           applyDamageToMonster(ctx, p.dmg, p.isPlayer, ctx.monsterDmgOpts);
+          if (m.hp > 0 && (p.stunDur ?? 0) > 0) {
+            m.stunT = Math.max(m.stunT, p.stunDur!);
+          }
+          if (p.isBloodBullet) {
+            ctx.spawnParticles(m.x, m.y - 12, '#ef4444', 12, 150);
+            ctx.spawnFloat(m.x, m.y - 40, 'BLOOD CRIT!', '#ef4444');
+          }
         }
       }
       ctx.projectiles.splice(i, 1);

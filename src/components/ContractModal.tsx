@@ -27,7 +27,7 @@ export function ContractModal({ mode, contractOffer, onSelect }: ContractModalPr
       onPointerDown={(e) => e.stopPropagation()}
       className="absolute inset-0 z-25 flex items-center justify-center bg-black/55 px-3 pointer-events-auto"
     >
-      <div className="w-full max-w-[344px] rounded-2xl bg-[#090d16]/95 border border-white/15 p-3.5 shadow-[0_20px_50px_rgba(0,0,0,0.85)] flex flex-col gap-3">
+      <div className="w-full max-w-[356px] max-h-[86vh] overflow-y-auto rounded-2xl bg-[#090d16]/95 border border-white/15 p-3.5 shadow-[0_20px_50px_rgba(0,0,0,0.85)] flex flex-col gap-3">
         <div className="flex flex-col gap-1.5">
           <div className="flex items-center justify-between gap-2">
             <h2 className="font-display text-base font-bold tracking-[0.12em] text-slate-100 uppercase">
@@ -48,16 +48,25 @@ export function ContractModal({ mode, contractOffer, onSelect }: ContractModalPr
         <div className="grid grid-cols-2 gap-2.5">
           {[c0, c1].map((contract) => {
             const rarity = CONTRACT_RARITIES[contract.rarity];
+            const isLegendary = contract.rarity === 'legendary';
+            const isEpic = contract.rarity === 'epic' || contract.rarity === 'very_rare';
             return (
               <button
                 key={contract.id}
                 type="button"
                 data-testid={`contract-card-${contract.id}`}
                 onClick={() => onSelect(contract.id)}
-                style={{ borderColor: rarity.accentColor }}
+                style={{
+                  borderColor: rarity.accentColor,
+                  boxShadow: isLegendary
+                    ? `0 0 18px ${rarity.accentColor}40`
+                    : isEpic
+                      ? `0 0 12px ${rarity.accentColor}30`
+                      : undefined,
+                }}
                 className="group flex flex-col justify-between text-left rounded-xl bg-[#0d1424]/95 border-2 p-2.5 gap-2 cursor-pointer active:scale-[0.97] transition-transform hover:bg-[#131c31]"
               >
-                <div className="flex flex-col gap-1.5">
+                <div className="flex flex-col gap-1">
                   <div className="flex items-center justify-between gap-1">
                     <span
                       style={{ color: rarity.accentColor, borderColor: `${rarity.accentColor}55` }}
@@ -71,7 +80,7 @@ export function ContractModal({ mode, contractOffer, onSelect }: ContractModalPr
                   <div
                     data-art-key={contract.imageKey ?? contract.id}
                     style={{ borderColor: `${rarity.accentColor}38` }}
-                    className="w-full h-10 rounded-lg border border-dashed bg-black/35 flex items-center justify-center"
+                    className="w-full h-8 rounded-lg border border-dashed bg-black/35 flex items-center justify-center"
                   >
                     <span
                       style={{ backgroundColor: rarity.accentColor }}
@@ -79,17 +88,25 @@ export function ContractModal({ mode, contractOffer, onSelect }: ContractModalPr
                     />
                   </div>
 
-                  <div className="text-[12.5px] font-extrabold text-white leading-tight">
+                  <div className="text-[12px] font-extrabold text-white leading-tight">
                     {contract.name}
                   </div>
+                  {contract.subtitleFa && (
+                    <div
+                      dir="rtl"
+                      className="text-[10px] font-semibold text-slate-400 leading-tight"
+                    >
+                      {contract.subtitleFa}
+                    </div>
+                  )}
                 </div>
 
-                <div className="flex flex-col gap-1 pt-1 border-t border-white/10">
-                  <div className="flex items-start gap-1.5 text-[10.5px] font-bold text-emerald-400 leading-snug">
+                <div className="flex flex-col gap-1.5 pt-1.5 border-t border-white/10">
+                  <div className="flex items-start gap-1.5 text-[10px] font-bold text-emerald-400 leading-snug">
                     <span className="mt-1 w-1.5 h-1.5 rounded-full bg-emerald-400 shrink-0" />
                     <span>{contract.boonText}</span>
                   </div>
-                  <div className="flex items-start gap-1.5 text-[10.5px] font-bold text-rose-400 leading-snug">
+                  <div className="flex items-start gap-1.5 text-[10px] font-bold text-rose-400 leading-snug">
                     <span className="mt-1 w-1.5 h-1.5 rounded-full bg-rose-400 shrink-0" />
                     <span>{contract.curseText}</span>
                   </div>

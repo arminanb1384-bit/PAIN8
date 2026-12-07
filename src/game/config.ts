@@ -36,10 +36,15 @@ export const Config = {
   HUD_SYNC_INTERVAL: 0.15,
 
   MATCHMAKING_TIME: 3.5,
-  PREP_TIME: 16,
-  NIGHT_TIME: 45,
-  DAY_TIME: 25,
-  TOTAL_TIME: 210, // 3:30
+  PREP_TIME: 15,
+  NIGHT_TIME: 55,
+  DAY_TIME: 30,
+  TOTAL_TIME: 240, // 4:00 (15s Prep + 3x55s Nights + 2x30s Days)
+  PREP_DURATION: 15,
+  NIGHT_DURATION: 55,
+  DAY_DURATION: 30,
+  TOTAL_NIGHTS: 3,
+  SURVIVOR_BASE_HP: 100,
 
   CENTER_X: 360,
   CENTER_Y: 640,
@@ -50,17 +55,20 @@ export const Config = {
   WOODS_MAX_ZOMBIES: 9,
   WOODS_MAX_SIMULTANEOUS_AGGRO: 2,
   WOODS_AGGRO_CAP_RADIUS: 420,
-  WOODS_ZOMBIE_HP: 105,
+  WOODS_ZOMBIE_HP: 95,
   WOODS_ZOMBIE_SPD: 54,
-  WOODS_ZOMBIE_DMG: 14,
+  WOODS_ZOMBIE_DMG: 16,
   WOODS_ZOMBIE_ATK_CD: 1.05,
   WOODS_ZOMBIE_KILL_CASH: 18,
   ZOMBIE_ARCHETYPES: {
     stalker: {
-      baseHp: 105,
+      baseHp: 95,
       patrolSpd: 64,
       sprintSpd: 116,
-      dmg: 14,
+      dmg: 16,
+      doorDmg: 12,
+      lootCashMin: 18,
+      lootCashMax: 25,
       atkCd: 1.05,
       windupDur: 0.30,
       radius: 11,
@@ -71,11 +79,15 @@ export const Config = {
       armorDr: 0,
     },
     brute: {
-      baseHp: 260,
+      baseHp: 220,
       spd: 58,
       maxSpd: 78,
       dmg: 28,
-      doorDmg: 34,
+      doorDmg: 26,
+      lootCashMin: 35,
+      lootCashMax: 45,
+      emeraldDropChance: 0.2,
+      emeraldDropMinAccountLv: 5,
       atkCd: 1.42,
       windupDur: 0.64,
       radius: 16.5,
@@ -83,6 +95,17 @@ export const Config = {
       armorDr: 0.45,
       playerGunBonusMult: 1.3,
     },
+  },
+  EMERALD_STALKER: {
+    unlockAccountLv: 7,
+    wing: 'west' as const,
+    sightOnly: true,
+    baseHp: 165,
+    playerDmg: 22,
+    doorDmg: 18,
+    guaranteedEmeralds: 1,
+    guaranteedCash: 25,
+    respawnSec: 40,
   },
   WOODS_SHOTGUN_AUTO_RANGE: 175,
   EXTRACTION_PANIC_SEC: 10,
@@ -115,35 +138,40 @@ export const Config = {
 
   START_CASH: 45,
   BEDS: [
-    { inc: 3, cost: 0 },
-    { inc: 5, cost: 35 },
-    { inc: 8, cost: 85 },
-    { inc: 12, cost: 175 },
-    { inc: 18, cost: 320 },
-    { inc: 26, cost: 560 },
+    { inc: 2, overdriveInc: 4, cost: 0, emeraldCost: 0 },
+    { inc: 4, overdriveInc: 8, cost: 40, emeraldCost: 0 },
+    { inc: 7, overdriveInc: 14, cost: 100, emeraldCost: 0 },
+    { inc: 12, overdriveInc: 24, cost: 190, emeraldCost: 1 },
+    { inc: 19, overdriveInc: 38, cost: 320, emeraldCost: 2 },
   ],
   DOORS: [
-    { hp: 220, cost: 0, emeraldCost: 0, name: 'Wooden Door' },
-    { hp: 380, cost: 35, emeraldCost: 0, name: 'Iron-Bound Door' },
-    { hp: 620, cost: 85, emeraldCost: 0, name: 'Steel Door' },
-    { hp: 960, cost: 175, emeraldCost: 0, name: 'Blast Vault' },
-    { hp: 1450, cost: 320, emeraldCost: 1, name: 'Cyber Vault' },
-    { hp: 2100, cost: 540, emeraldCost: 2, name: 'Omega Vault' },
+    { hp: 320, cost: 20, emeraldCost: 0, name: 'Wooden Door' },
+    { hp: 520, cost: 75, emeraldCost: 0, name: 'Iron-Bound Door' },
+    { hp: 820, cost: 180, emeraldCost: 0, name: 'Steel Door' },
+    { hp: 1300, cost: 320, emeraldCost: 1, name: 'Blast Vault' },
+    { hp: 2050, cost: 480, emeraldCost: 2, name: 'Cyber Vault' },
+    { hp: 3000, cost: 700, emeraldCost: 3, name: 'Omega Vault' },
   ],
   PRINTERS: [
-    { inc: 2, cost: 45, emeraldCost: 0, name: 'Money Printer' },
-    { inc: 4, cost: 75, emeraldCost: 0, name: 'Fast Printer' },
-    { inc: 8, cost: 145, emeraldCost: 0, name: 'Turbo Press' },
-    { inc: 15, cost: 260, emeraldCost: 1, name: 'Gold Mint' },
-    { inc: 26, cost: 460, emeraldCost: 2, name: 'Mega Mint' },
+    { inc: 1.5, cost: 30, emeraldCost: 0, name: 'Money Printer' },
+    { inc: 3.5, cost: 70, emeraldCost: 0, name: 'Fast Printer' },
+    { inc: 6.5, cost: 140, emeraldCost: 0, name: 'Turbo Press' },
+    { inc: 12, cost: 240, emeraldCost: 1, name: 'Gold Mint' },
+    { inc: 22, cost: 380, emeraldCost: 2, name: 'Mega Mint' },
   ],
   TURRETS: [
-    { dps: 11, cd: 0.45, rng: 245, cost: 55, emeraldCost: 0, name: 'Auto Turret', laser: false },
-    { dps: 17, cd: 0.38, rng: 265, cost: 95, emeraldCost: 0, name: 'Heavy Turret', laser: false },
-    { dps: 25, cd: 0.32, rng: 285, cost: 175, emeraldCost: 0, name: 'Twin Laser', laser: true },
-    { dps: 38, cd: 0.27, rng: 305, cost: 290, emeraldCost: 1, name: 'Plasma Twin', laser: true },
-    { dps: 58, cd: 0.23, rng: 325, cost: 490, emeraldCost: 2, name: 'Omega Laser', laser: true },
+    { dps: 7, cd: 0.45, rng: 245, cost: 45, emeraldCost: 0, name: 'Auto Turret', laser: false },
+    { dps: 14, cd: 0.38, rng: 265, cost: 110, emeraldCost: 0, name: 'Heavy Turret', laser: false },
+    { dps: 23, cd: 0.32, rng: 285, cost: 220, emeraldCost: 0, name: 'Twin Laser', laser: true },
+    { dps: 38, cd: 0.27, rng: 305, cost: 360, emeraldCost: 1, name: 'Plasma Twin', laser: true },
+    { dps: 58, cd: 0.23, rng: 325, cost: 560, emeraldCost: 2, name: 'Omega Laser', laser: true },
   ],
+  TURRET_COMMAND_AURA_FIRE_RATE_BONUS: 0.15,
+  TURRET_EVOLUTIONS: {
+    unlockAccountLv: 25,
+    shock: { dps: 46, cd: 0.25 },
+    executioner: { dps: 58, lowHpDps: 82, lowHpThresholdPct: 0.5, cd: 0.23 },
+  },
   FROST_COILS: [
     { slow: 0.35, dur: 2.5, dps: 4, cd: 0.72, rng: 255, cost: 65, emeraldCost: 0, name: 'Frost Coil' },
     { slow: 0.42, dur: 2.8, dps: 7, cd: 0.64, rng: 275, cost: 95, emeraldCost: 0, name: 'Cryo Spire' },
@@ -151,11 +179,13 @@ export const Config = {
     { slow: 0.5, dur: 3.2, dps: 16, cd: 0.5, rng: 315, cost: 280, emeraldCost: 1, name: 'Absolute Zero' },
   ],
   REPAIR_DRONES: [
-    { hps: 12, cost: 75, emeraldCost: 0, name: 'Repair Drone' },
-    { hps: 20, cost: 110, emeraldCost: 0, name: 'Med-Bot Mk2' },
-    { hps: 32, cost: 185, emeraldCost: 0, name: 'Aegis Drone' },
-    { hps: 48, cost: 310, emeraldCost: 1, name: 'Nano Swarm' },
+    { hps: 5, cost: 60, emeraldCost: 0, name: 'Repair Drone' },
+    { hps: 8, cost: 120, emeraldCost: 0, name: 'Med-Bot Mk2' },
+    { hps: 12, cost: 210, emeraldCost: 0, name: 'Aegis Drone' },
+    { hps: 20, cost: 320, emeraldCost: 1, name: 'Nano Swarm' },
+    { hps: 32, cost: 480, emeraldCost: 2, name: 'Omega Repair Core' },
   ],
+  REPAIR_DRONE_MAX_PER_ROOM: 1,
   OVERCLOCK_NODES: [
     { boost: 0.35, cost: 90, emeraldCost: 0, name: 'Overclock Node' },
     { boost: 0.55, cost: 135, emeraldCost: 0, name: 'Hyper Node' },
@@ -165,18 +195,123 @@ export const Config = {
   FROST_MAX_SLOW: 0.35,
   GUNS: [
     { dmg: 0, cost: 0, emeraldCost: 0 },
-    { dmg: 28, cost: 35, emeraldCost: 0 },
-    { dmg: 40, cost: 80, emeraldCost: 0 },
-    { dmg: 56, cost: 160, emeraldCost: 1 },
-    { dmg: 76, cost: 300, emeraldCost: 2 },
+    { dmg: 28, cost: 55, emeraldCost: 0 },
+    { dmg: 38, cost: 115, emeraldCost: 0 },
+    { dmg: 52, cost: 210, emeraldCost: 1 },
+    { dmg: 69, cost: 380, emeraldCost: 2 },
   ],
+  WEAPON_UPGRADE_TRACK: [
+    { lv: 1, cost: 55, emeraldCost: 0, dmgMult: 1.0 },
+    { lv: 2, cost: 115, emeraldCost: 0, dmgMult: 1.35 },
+    { lv: 3, cost: 210, emeraldCost: 1, dmgMult: 1.85 },
+    { lv: 4, cost: 380, emeraldCost: 2, dmgMult: 2.45 },
+  ],
+  WEAPONS: {
+    pistol: {
+      label: 'Starter Pistol',
+      baseDmg: 14,
+      cd: 0.48,
+      autoRange: 190,
+      manualRange: 230,
+      projSpeed: 720,
+      knockback: 3,
+      noiseRadius: 155,
+      col: '#e2e8f0',
+    },
+    shotgun: {
+      label: 'Shotgun',
+      baseDmg: 28,
+      cd: 1.15,
+      pellets: 3,
+      autoRange: 175,
+      manualRange: 235,
+      closeRange: 135,
+      closeMult: 1.25,
+      projSpeed: 650,
+      knockback: 18,
+      noiseRadius: 285,
+      col: '#fbbf24',
+    },
+    rifle: {
+      label: 'Rifle',
+      baseDmg: 15,
+      cd: 0.34,
+      autoRange: 235,
+      manualRange: 275,
+      projSpeed: 820,
+      knockback: 2.5,
+      noiseRadius: 230,
+      col: '#fb7185',
+    },
+    barbed_whip: {
+      label: 'Barbed Whip',
+      baseDps: 20,
+      rampPerSec: 0.75,
+      maxRampMult: 3.5,
+      tickInterval: 0.2,
+      latchRange: 160,
+      breakRange: 195,
+      bossSlowPct: 0.32,
+      bossSlowDur: 0.35,
+      zombieRootDur: 0.3,
+      crateSnapDmg: 18,
+      crateSnapCd: 0.45,
+      noiseRadius: 0,
+      col: '#f43f5e',
+    },
+    devils_roulette: {
+      label: "Devil's Roulette",
+      baseDmg: 22,
+      bloodDmgMult: 4.0,
+      cd: 0.44,
+      cylinderSize: 6,
+      autoRange: 215,
+      manualRange: 255,
+      projSpeed: 800,
+      silverKnockback: 5,
+      bloodKnockback: 28,
+      bloodStunZombie: 1.35,
+      bloodStunMonster: 0.65,
+      bloodSelfDmg: 12,
+      bloodRecoilDist: 24,
+      bloodLockDur: 1.5,
+      silverNoiseRadius: 245,
+      bloodNoiseRadius: 310,
+      silverCol: '#e2e8f0',
+      bloodCol: '#ef4444',
+    },
+    flamethrower: {
+      label: 'Flamethrower',
+      directDps: 24,
+      burnDps: 16,
+      burnDur: 3.2,
+      tickInterval: 0.16,
+      range: 130,
+      coneHalfAngle: 0.5,
+      cashPerSec: 15,
+      crateDps: 26,
+      noiseRadius: 170,
+      col: '#f97316',
+    },
+  },
   MONSTERS: [
-    { hp: 780, dmg: 30, atkCd: 1.12, spd: 138, xp: 150 },
-    { hp: 1220, dmg: 48, atkCd: 1.02, spd: 146, xp: 230 },
-    { hp: 1760, dmg: 70, atkCd: 0.94, spd: 154, xp: 310 },
-    { hp: 2380, dmg: 96, atkCd: 0.86, spd: 162, xp: 430 },
-    { hp: 3100, dmg: 126, atkCd: 0.80, spd: 170, xp: 9999 },
+    { hp: 460, dmg: 20, atkCd: 1.12, spd: 138, xp: 150 },
+    { hp: 713, dmg: 29, atkCd: 1.02, spd: 146, xp: 230 },
+    { hp: 989, dmg: 39, atkCd: 0.94, spd: 154, xp: 310 },
+    { hp: 1265, dmg: 49, atkCd: 0.86, spd: 162, xp: 9999 },
   ],
+  MONSTER_IN_MATCH_LEVEL_MULTS: [
+    { lv: 1, hpMult: 1.0, doorMult: 1.0 },
+    { lv: 2, hpMult: 1.55, doorMult: 1.45 },
+    { lv: 3, hpMult: 2.15, doorMult: 1.95 },
+    { lv: 4, hpMult: 2.75, doorMult: 2.45 },
+  ],
+  MONSTER_ARCHETYPE_MULTS: {
+    base_hunter: { hpMult: 1.0, doorMult: 1.0, spdMult: 1.0 },
+    blood_lycan: { hpMult: 1.05, doorMult: 1.1, spdMult: 1.05 },
+    blood_weaver: { hpMult: 0.9, doorMult: 0.95, spdMult: 1.08 },
+    doppelganger: { hpMult: 0.95, doorMult: 1.05, spdMult: 1.12 },
+  },
   MONSTER_DOOR_XP: 8, // Measured XP per door hit
   MONSTER_NIGHT_PASSIVE_XP_PER_SEC: 2.2, // Capped NIGHT Threat XP -> ~Lv.3-4 late game at Account Lv.1
   MONSTER_KILL_XP: 45,
@@ -235,49 +370,68 @@ export interface AccountMonsterScaling {
   readonly siegeArmorDr: number;
 }
 
+const MONSTER_ACCOUNT_TIER_ANCHORS: ReadonlyArray<{
+  lv: number;
+  hp: number;
+  dmg: number;
+}> = [
+  { lv: 1, hp: 460, dmg: 20 },
+  { lv: 2, hp: 460, dmg: 20 },
+  { lv: 3, hp: 560, dmg: 24 },
+  { lv: 5, hp: 680, dmg: 30 },
+  { lv: 10, hp: 840, dmg: 38 },
+  { lv: 15, hp: 1000, dmg: 45 },
+  { lv: 20, hp: 1180, dmg: 54 },
+  { lv: 25, hp: 1380, dmg: 64 },
+  { lv: 30, hp: 1600, dmg: 75 },
+];
+
+function interpolateMonsterTierBase(lv: number): { hp: number; dmg: number } {
+  for (let i = 0; i < MONSTER_ACCOUNT_TIER_ANCHORS.length - 1; i++) {
+    const a = MONSTER_ACCOUNT_TIER_ANCHORS[i];
+    const b = MONSTER_ACCOUNT_TIER_ANCHORS[i + 1];
+    if (lv >= a.lv && lv <= b.lv) {
+      const span = Math.max(1, b.lv - a.lv);
+      const t = (lv - a.lv) / span;
+      return {
+        hp: a.hp + (b.hp - a.hp) * t,
+        dmg: a.dmg + (b.dmg - a.dmg) * t,
+      };
+    }
+  }
+  const last = MONSTER_ACCOUNT_TIER_ANCHORS[MONSTER_ACCOUNT_TIER_ANCHORS.length - 1];
+  return { hp: last.hp, dmg: last.dmg };
+}
+
 /**
  * Computes smooth Player Account Level (Lv.1–30) Monster combat scaling:
- * - Lv.1–4: Fair, readable, and genuinely killable with solid room turrets + player fire.
- * - Lv.5–10: Smooth upward ramp matching unlocked tools, Emeralds, Black Market, and stronger cards.
- * - Lv.11–30: Progressive endgame escalation up to a formidable Lv.30 nightmare.
+ * - Lv.1–2: 460 HP | 20 dmg base, 0% hidden turret DR.
+ * - Lv.3–9: Smoothly ramps through 560|24 (Lv.3) and 680|30 (Lv.5), 0% hidden turret DR.
+ * - Lv.10–19: Smoothly ramps through 840|38 (Lv.10) and 1000|45 (Lv.15), max 5% hidden turret DR.
+ * - Lv.20–30: Smoothly ramps through 1180|54 (Lv.20), 1380|64 (Lv.25), 1600|75 (Lv.30), max 10% hidden turret DR.
  */
 export function computeAccountLevelMonsterScaling(rawAccountLevel: number): AccountMonsterScaling {
   const lv = Number.isFinite(rawAccountLevel)
     ? Math.max(1, Math.min(30, Math.round(rawAccountLevel)))
     : 1;
 
-  let hpMult: number;
-  let dmgMult: number;
-  let aggressionMult: number;
-  let turretDamageTakenMult: number;
-  let siegeArmorDr: number;
+  const baseLv1 = Config.MONSTERS[0];
+  const tierBase = interpolateMonsterTierBase(lv);
+  const hpMult = tierBase.hp / baseLv1.hp;
+  const dmgMult = tierBase.dmg / baseLv1.dmg;
+  const aggressionMult = 0.9 + ((lv - 1) / 29) * 0.44; // 0.90 -> 1.34
 
-  if (lv <= 4) {
-    // Lv.1..4: t in [0, 1] -> ~655 HP at Lv.1, ~749 HP at Lv.4 (base 780)
-    const t = (lv - 1) / 3;
-    hpMult = 0.84 + t * 0.12; // 0.84 -> 0.96
-    dmgMult = 0.88 + t * 0.08; // 0.88 -> 0.96
-    aggressionMult = 0.9 + t * 0.06; // 0.90 -> 0.96
-    turretDamageTakenMult = 1.0; // Zero hidden turret DR wall for early accounts
-    siegeArmorDr = 0;
-  } else if (lv <= 10) {
-    // Lv.5..10: smooth mid-progression ramp as Emeralds, Black Market & gear unlock
-    const t = (lv - 4) / 6; // (0..1]
-    hpMult = 0.96 + t * 0.34; // 1.02 -> 1.30
-    dmgMult = 0.96 + t * 0.16; // 0.99 -> 1.12
-    aggressionMult = 0.96 + t * 0.14; // 0.98 -> 1.10
-    turretDamageTakenMult = 1.0 - t * 0.1; // 0.98 -> 0.90
-    siegeArmorDr = t * 0.05; // 0.01 -> 0.05
-  } else {
-    // Lv.11..30: smooth concave endgame escalation toward Lv.30 apex threat
-    const t = (lv - 10) / 20; // (0..1]
-    const curve = Math.pow(t, 0.9);
-    hpMult = 1.3 + curve * 0.85; // 1.35 -> 2.15
-    dmgMult = 1.12 + curve * 0.36; // 1.14 -> 1.48
-    aggressionMult = 1.1 + curve * 0.24; // 1.11 -> 1.34
-    turretDamageTakenMult = 0.9 - curve * 0.1; // 0.89 -> 0.80
-    siegeArmorDr = 0.05 + curve * 0.07; // 0.05 -> 0.12
+  let hiddenDr = 0;
+  if (lv >= 10 && lv <= 19) {
+    const t = (lv - 10) / 9;
+    hiddenDr = 0.02 + t * 0.03; // 2% -> max 5%
+  } else if (lv >= 20) {
+    const t = (lv - 20) / 10;
+    hiddenDr = 0.06 + t * 0.04; // 6% -> max 10%
   }
+
+  const turretDamageTakenMult = 1 - hiddenDr;
+  const siegeArmorDr = hiddenDr;
 
   return {
     accountLevel: lv,

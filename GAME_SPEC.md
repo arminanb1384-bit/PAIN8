@@ -7,14 +7,22 @@
 
 ## 2. Non-Negotiable Architecture & Rules
 - **Role Lock:** 100% **Survivor-only** playable role (1 Human + 3 AI Survivor Bots); the Monster is 100% AI-controlled.
-- **Layer Separation:** Keep deterministic simulation (`src/game/engine.ts`, `nav.ts`, `bots.ts`, `aiDirector.ts`, `blackMarket.ts`, `src/monster/*`) strictly decoupled from Canvas rendering (`renderer.ts`, `rendererVfx.ts`) and React UI (`src/components/*`).
-- **Account-Level Gating (Lv.1–30):**
-  - **Lv.1–5:** North Forest Gate (`Whispering Canopy`) only; West/East Forest Gates, Silver Crates, and Hell Zone locked; Black Market padlocked; AI Monster locked to `blood_lycan`; AI Monster shelters at Center Summoning Circle during `DAY` / wounded retreats without daylight burn.
-  - **Lv.6–9:** West Forest Gate (`Bramble Hollow`) + Black Market unlock.
-  - **Lv.10+:** East Forest Gate (`Sunken Glade`) + Southern Hell Zone + Silver Crates unlock.
-  - **Lv.20+:** `blood_weaver` added to AI Monster bloodline pool.
-  - **Lv.30:** `doppelganger` added to AI Monster bloodline pool.
-- **Economy:** Doors upgrade with Cash up to Lv.4 (Lv.5–6 require Emeralds); all room structures & weapons require Emeralds for Lv.4+.
+- **Layer Separation:** Keep deterministic simulation (`src/game/engine.ts`, `nav.ts`, `bots.ts`, `aiDirector.ts`, `blackMarket.ts`, `src/monster/*`) strictly decoupled from Canvas rendering (`renderer.ts`, `rendererWorld.ts`, `rendererVfx.ts`) and React UI (`src/components/*`).
+- **Match Structure (4:00 / 240s):** `15s` Prep + `3 Nights` (`55s` each) + `2 Days` (`30s` each) = `240s` total; base Survivor Max HP = `100`.
+- **Account-Level Progression Milestones (Lv.1–30):**
+  - **Lv.1–2:** Mansion + Common cards/gear; Base Hunter boss (`460 HP | 20 dmg`).
+  - **Lv.3:** North Forest Gate (`Whispering Canopy`) + Warding Shrine unlock.
+  - **Lv.5:** Cursed Emeralds, Southern Hell Zone, `blood_lycan`, Brute 20% Emerald drop, & In-Match Black Market (`$60` unlock each run).
+  - **Lv.7:** West Forest Gate (`Bramble Hollow`) + Emerald Stalker (`165 HP`, sight-only, guaranteed `1E + $25`, `40s` respawn).
+  - **Lv.10:** East Forest Gate (`Sunken Glade`), Night 3 Raid, & Rare Cursed Contracts unlock; hidden turret DR capped at `5%` (Lv.10–19).
+  - **Lv.15:** Zone 2 Deep Forest (4 random monsters) unlocks.
+  - **Lv.20:** `blood_weaver` & Epic Cursed Contracts unlock; hidden turret DR capped at `10%` (Lv.20–30).
+  - **Lv.25:** Turret Evolution Lv.5 (`Shock` 46 DPS vs `Executioner` 58 DPS / 82 DPS <50% Boss HP) + Legendary start unlock.
+  - **Lv.30:** `doppelganger` + East Mini-Boss unlock (`1600 HP | 75 dmg` base).
+- **Economy & Upgrades:** Beds, Printers, Turrets, & Auto-Repair Drones (max 1 per room) upgrade with Cash up to Lv.3 and require Emeralds for Lv.4–5; Doors upgrade with Cash up to Lv.3 and require Emeralds for Lv.4–6; Shared Weapon Track (Lv.1–4) requires Emeralds for Lv.3–4.
+- **Boss Behavior Rules (Queued for Phase 2):** `roar` temporarily disabled; below `30%` HP = Last Stand (does not flee); below `8%` HP = Crippled Crawl (`~35%` speed + blood trail); in-match boss level multipliers capped at Lv.4 (`1.0x -> 2.75x HP`, `1.0x -> 2.45x Door`).
+- **Weapons & Black Market (Queued for Phase 3):** 5 weapons (`Shotgun`, `Rifle`, `Barbed Whip`, `Devil's Roulette`, cash-burning `Flamethrower`) with `2` simultaneous weapon slots; `6` Black Market items with `2` pocket slots.
+- **Contracts & Meta Economy:** 11 Build-Defining Cursed Contracts (`4` Rare, `4` Epic with reduced draft weight on Mercenary Guns, `3` Legendary including Phoenix Pact at `-35%` max HP) and 4-Currency Meta Economy + 15 Daily Missions.
 - **Visibility & Controls:**
   - Permanent atmospheric darkness + personal vision halo + glowing enemy eyes (crimson Monster, amber/yellow Zombies).
   - Minimap hidden by default (dev `MAP` toggle only).
@@ -35,6 +43,7 @@
 - `roomDefenseSystem.ts`: Extracted room setup (`createRooms`), room claiming, passive/printer/Overclock income rate, doorway kill-zone/LOS checks, and room-defense simulation (`updateRooms`: door regen/brace/SOS, printers, drones, frost coils, turrets).
 - `hudViewModel.ts`: Extracted read-only HUD snapshot and contextual drawer view-model builders (`getHudSnapshot`, `getDrawerViewModel`).
 - `woodsSystem.ts`: Extracted Cursed Forest trees, Warding Shrines, breakable Wooden/Silver Crates, geometric pickups, and Stalker/Brute & Raid Zombie simulation.
+- `zone2System.ts`: Dedicated Zone 2 Deep Forest simulation (Account Lv.15+), strict Zone 2 border enforcement, 100% randomized spawning of Hollow Lancer, Lantern Wraith, Iron Butcher, and Mire Spitter (+1 with Abyssal Poacher), plus the Lv.30 East Forest Mini-Boss (2,000 HP, Blood Key drop).
 - `combatSystem.ts`: Extracted firearm/shotgun/rifle firing, survivor & monster damage intake, HP threshold spoils, dodge i-frames & Perfect Dodge, Monster melee & Perfect Brace parry, and projectile collision simulation.
 - `aiDirector.ts`: Brain 1 director — region tracking, Sawtooth Menace pacing, 60–70% Player pressure regulation, DDA.
 - `bots.ts`: Brain 2 `BotController` — AI Survivor FSM + AI Monster directional vision/sound hunting, door sieges, retreats.

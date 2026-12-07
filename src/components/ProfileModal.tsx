@@ -7,12 +7,20 @@ import {
   type CursedContract,
 } from '../game/cursedContracts';
 import {
-  LOADOUT_CATALOG,
+  BLOOD_VAULT_PRICES,
   NIGHTMARE_COSMETIC_MILESTONES,
+  NIGHTMARE_VAULT_COSMETICS,
+  PERMANENT_WEAPON_CATALOG,
+  SURVIVAL_TALENT_CATALOG,
   VICTORY_VAULT_ITEMS,
+  getContrabandById,
+  getDirectCardBloodKeyPrice,
   getNightmareProgress,
+  getPermanentWeaponById,
+  getSmugglerPocketCap,
   type CosmeticCategory,
 } from '../game/metaProgression';
+import type { WeaponId } from '../game/types';
 import {
   accountStorageService,
   getRankTitle,
@@ -163,26 +171,12 @@ export function ProfileModal({
     }
   };
 
-  const handleUnlockLoadout = (itemId: string) => {
-    const res = accountStorageService.unlockLoadoutItem(itemId);
-    if (res.ok) {
-      syncProfile(res.profile, 'Loadout unlocked!');
-    } else {
-      setActionFeedback(res.error);
-    }
-  };
-
-  const handleToggleEquipLoadout = (itemId: string, slot: 'survivorPerk' | 'monsterRelic') => {
-    const isEquipped =
-      slot === 'survivorPerk'
-        ? localProfile.equippedSurvivorPerk === itemId
-        : localProfile.equippedMonsterRelic === itemId;
-    const res =
-      slot === 'survivorPerk'
-        ? accountStorageService.equipSurvivorPerk(isEquipped ? null : itemId)
-        : accountStorageService.equipMonsterRelic(isEquipped ? null : itemId);
+  const handleEquipWeaponSlot = (slot: 0 | 1, weaponId: WeaponId | null) => {
+    const res = accountStorageService.equipWeaponSlot(slot, weaponId);
     if (res.ok) {
       syncProfile(res.profile);
+    } else {
+      setActionFeedback(res.error);
     }
   };
 
@@ -190,40 +184,12 @@ export function ProfileModal({
     const current = accountStorageService.getProfile();
     if (isContractUnlocked(contract, current.unlockedContractIds)) return;
 
-    const cost = contract.unlockCost ?? 0;
-    if (contract.unlockCurrency === 'bloodKeys') {
-      const vaultMatch = VICTORY_VAULT_ITEMS.find(
-        (v) => v.kind === 'contract' && v.targetId === contract.id,
-      );
-      if (vaultMatch) {
-        const res = accountStorageService.unlockVictoryVaultItem(vaultMatch.id);
-        if (res.ok) syncProfile(res.profile, `${contract.name} unlocked!`);
-        else setActionFeedback(res.error);
-        return;
-      }
-      if (current.bloodKeys < cost) {
-        setActionFeedback('Not enough Blood Keys.');
-        return;
-      }
-      const updated = accountStorageService.saveProfile({
-        ...current,
-        bloodKeys: current.bloodKeys - cost,
-        unlockedContractIds: [...current.unlockedContractIds, contract.id],
-      });
-      syncProfile(updated, `${contract.name} unlocked!`);
-      return;
+    const res = accountStorageService.buyCardWithBloodKeys(contract.id);
+    if (res.ok) {
+      syncProfile(res.profile, `${contract.name} unlocked!`);
+    } else {
+      setActionFeedback(res.error);
     }
-
-    if (current.soulShards < cost) {
-      setActionFeedback('Not enough Soul Shards.');
-      return;
-    }
-    const updated = accountStorageService.saveProfile({
-      ...current,
-      soulShards: current.soulShards - cost,
-      unlockedContractIds: [...current.unlockedContractIds, contract.id],
-    });
-    syncProfile(updated, `${contract.name} unlocked!`);
   };
 
   const handleToggleCosmetic = (category: CosmeticCategory, cosmeticId: string) => {
@@ -252,8 +218,14 @@ export function ProfileModal({
     { label: 'Best Time', value: formatDuration(localProfile.stats.bestSurvivalTime) },
   ];
 
-  const survivorPerks = LOADOUT_CATALOG.filter((i) => i.slot === 'survivorPerk');
-  const monsterRelics = LOADOUT_CATALOG.filter((i) => i.slot === 'monsterRelic');
+  const slot1Weapon = getPermanentWeaponById(localProfile.equippedWeapons[0]);
+  const slot2Weapon = localProfile.equippedWeapons[1]
+    ? getPermanentWeaponById(localProfile.equippedWeapons[1])
+    : null;
+  const smugglerCap = getSmugglerPocketCap(localProfile.talents, localProfile.level);
+  const armedContraband = localProfile.equippedContraband
+    ? getContrabandById(localProfile.equippedContraband)
+    : null;
   const prestigeTags = VICTORY_VAULT_ITEMS.filter((v) => v.kind === 'prestige_tag');
 
   const tabs: Array<{ id: ProfileModalTab; label: string }> = [
@@ -558,118 +530,164 @@ export function ProfileModal({
 
           {activeTab === 'loadout' && (
             <div className="space-y-4" data-testid="profile-loadout-panel">
+              {/* 2-Slot Weapon Loadout */}
               <div className="space-y-2">
                 <div className="flex items-center justify-between text-[11px] font-bold uppercase tracking-wider text-sky-300">
-                  <span>Survivor Perk (Max 1)</span>
+                  <span>Equipped Weapons (2 Slots)</span>
                   <span className="text-[#a89f91] font-mono-num">
-                    {localProfile.equippedSurvivorPerk ?? 'None'}
+                    {localProfile.unlockedWeapons.length}/{PERMANENT_WEAPON_CATALOG.length} Owned
                   </span>
                 </div>
-                {survivorPerks.map((item) => {
-                  const unlocked = localProfile.unlockedLoadoutIds.includes(item.id);
-                  const equipped = localProfile.equippedSurvivorPerk === item.id;
-                  const canAfford = localProfile.soulShards >= item.shardCost;
-                  return (
-                    <div
-                      key={item.id}
-                      className={`p-3 rounded-xl border ${
-                        equipped
-                          ? 'bg-[#101c2b] border-sky-400/70'
-                          : 'bg-[#07080b] border-white/10'
-                      }`}
-                    >
-                      <div className="flex items-start justify-between gap-2">
+
+                <div className="grid grid-cols-2 gap-2">
+                  <div className="p-2.5 rounded-xl bg-[#0e1826] border border-sky-400/50">
+                    <div className="text-[10px] font-bold text-sky-300">SLOT 1</div>
+                    <div className="mt-0.5 text-xs font-extrabold text-[#ede6d6] truncate">
+                      {slot1Weapon?.name ?? localProfile.equippedWeapons[0]}
+                    </div>
+                    <div className="text-[10px] text-amber-300 font-mono-num">
+                      Lv.{Math.max(1, localProfile.weaponLevels[localProfile.equippedWeapons[0]] ?? 1)}
+                    </div>
+                  </div>
+                  <div
+                    className={`p-2.5 rounded-xl border ${
+                      localProfile.secondWeaponSlotUnlocked
+                        ? 'bg-[#0e1826] border-emerald-400/45'
+                        : 'bg-[#07080b] border-white/10'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between">
+                      <span className="text-[10px] font-bold text-emerald-300">SLOT 2</span>
+                      {localProfile.secondWeaponSlotUnlocked && slot2Weapon && (
+                        <button
+                          type="button"
+                          onClick={() => handleEquipWeaponSlot(1, null)}
+                          className="text-[10px] text-rose-300 font-bold cursor-pointer"
+                        >
+                          Clear
+                        </button>
+                      )}
+                    </div>
+                    <div className="mt-0.5 text-xs font-extrabold text-[#ede6d6] truncate">
+                      {!localProfile.secondWeaponSlotUnlocked
+                        ? 'Locked (Lv.8)'
+                        : slot2Weapon
+                          ? slot2Weapon.name
+                          : 'Empty Slot'}
+                    </div>
+                    <div className="text-[10px] text-amber-300 font-mono-num">
+                      {localProfile.secondWeaponSlotUnlocked && localProfile.equippedWeapons[1]
+                        ? `Lv.${Math.max(1, localProfile.weaponLevels[localProfile.equippedWeapons[1]] ?? 1)}`
+                        : 'Black Market -> Arsenal'}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="space-y-1.5">
+                  {PERMANENT_WEAPON_CATALOG.filter((w) =>
+                    localProfile.unlockedWeapons.includes(w.id),
+                  ).map((w) => {
+                    const in1 = localProfile.equippedWeapons[0] === w.id;
+                    const in2 = localProfile.equippedWeapons[1] === w.id;
+                    const lv = Math.max(1, localProfile.weaponLevels[w.id] ?? 1);
+                    return (
+                      <div
+                        key={w.id}
+                        className="p-2 rounded-xl bg-[#07080b] border border-white/10 flex items-center justify-between gap-2"
+                      >
                         <div className="min-w-0">
-                          <div className="text-xs font-extrabold text-[#ede6d6]">
-                            {item.name}
+                          <div className="text-xs font-extrabold text-[#ede6d6] truncate">
+                            {w.name}{' '}
+                            <span className="text-[10px] text-amber-300 font-mono-num">
+                              Lv.{lv}
+                            </span>
                           </div>
-                          <p className="mt-0.5 text-[11px] text-[#a89f91] leading-snug">
-                            {item.summary}
-                          </p>
                         </div>
-                        {unlocked ? (
+                        <div className="flex items-center gap-1 shrink-0">
                           <button
                             type="button"
-                            onClick={() => handleToggleEquipLoadout(item.id, 'survivorPerk')}
-                            className={`shrink-0 px-3 py-1.5 rounded-lg text-[11px] font-extrabold cursor-pointer transition-colors ${
-                              equipped
+                            disabled={in1}
+                            onClick={() => handleEquipWeaponSlot(0, w.id)}
+                            className={`px-2 py-1 rounded text-[10px] font-extrabold ${
+                              in1
                                 ? 'bg-sky-600 text-white'
-                                : 'bg-white/10 hover:bg-white/20 text-slate-100'
+                                : 'bg-white/10 hover:bg-white/20 text-slate-200 cursor-pointer'
                             }`}
                           >
-                            {equipped ? 'Equipped' : 'Equip'}
+                            {in1 ? 'S1 ✓' : 'S1'}
                           </button>
-                        ) : (
-                          <button
-                            type="button"
-                            disabled={!canAfford}
-                            onClick={() => handleUnlockLoadout(item.id)}
-                            className="shrink-0 px-2.5 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-500 disabled:bg-[#1b1920] disabled:text-[#665e56] text-white text-[11px] font-extrabold cursor-pointer disabled:cursor-not-allowed"
-                          >
-                            {item.shardCost} Shards
-                          </button>
-                        )}
+                          {localProfile.secondWeaponSlotUnlocked && (
+                            <button
+                              type="button"
+                              disabled={in1 || in2}
+                              onClick={() => handleEquipWeaponSlot(1, w.id)}
+                              className={`px-2 py-1 rounded text-[10px] font-extrabold ${
+                                in2
+                                  ? 'bg-emerald-600 text-white'
+                                  : in1
+                                    ? 'bg-white/5 text-slate-600 cursor-not-allowed'
+                                    : 'bg-white/10 hover:bg-white/20 text-slate-200 cursor-pointer'
+                              }`}
+                            >
+                              {in2 ? 'S2 ✓' : 'S2'}
+                            </button>
+                          )}
+                        </div>
                       </div>
-                    </div>
-                  );
-                })}
+                    );
+                  })}
+                </div>
               </div>
 
-              <div className="space-y-2 pt-2 border-t border-white/[0.08]">
-                <div className="flex items-center justify-between text-[11px] font-bold uppercase tracking-wider text-rose-300">
-                  <span>Monster Relic (Max 1)</span>
-                  <span className="text-[#a89f91] font-mono-num">
-                    {localProfile.equippedMonsterRelic ?? 'None'}
-                  </span>
+              {/* Match Prep (Contraband & Carry-In) */}
+              <div className="space-y-1.5 pt-2 border-t border-white/[0.08]">
+                <div className="text-[11px] font-bold uppercase tracking-wider text-emerald-300">
+                  Match Prep
                 </div>
-                {monsterRelics.map((item) => {
-                  const unlocked = localProfile.unlockedLoadoutIds.includes(item.id);
-                  const equipped = localProfile.equippedMonsterRelic === item.id;
-                  const canAfford = localProfile.soulShards >= item.shardCost;
-                  return (
-                    <div
-                      key={item.id}
-                      className={`p-3 rounded-xl border ${
-                        equipped
-                          ? 'bg-[#210d14] border-rose-500/75'
-                          : 'bg-[#07080b] border-white/10'
-                      }`}
-                    >
-                      <div className="flex items-start justify-between gap-2">
-                        <div className="min-w-0">
-                          <div className="text-xs font-extrabold text-[#ede6d6]">
-                            {item.name}
-                          </div>
-                          <p className="mt-0.5 text-[11px] text-[#a89f91] leading-snug">
-                            {item.summary}
-                          </p>
+                <div className="p-2.5 rounded-xl bg-[#07080b] border border-white/10 space-y-1 text-[11px]">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[#a89f91]">Armed Contraband</span>
+                    <span className="font-bold text-[#ede6d6]">
+                      {armedContraband ? armedContraband.name : 'None'}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between">
+                    <span className="text-[#a89f91]">Carry-In Emeralds</span>
+                    <span className="font-mono-num font-bold text-emerald-300">
+                      {Math.min(localProfile.carryInEmeralds, smugglerCap, localProfile.emeralds)} /{' '}
+                      {smugglerCap}E
+                    </span>
+                  </div>
+                </div>
+              </div>
+
+              {/* Active Survival Talents */}
+              <div className="space-y-1.5 pt-2 border-t border-white/[0.08]">
+                <div className="text-[11px] font-bold uppercase tracking-wider text-amber-300">
+                  Survival Talents
+                </div>
+                <div className="grid grid-cols-2 gap-1.5">
+                  {SURVIVAL_TALENT_CATALOG.map((talent) => {
+                    const lv =
+                      talent.id === 'smuggler_pocket' && localProfile.level >= 5
+                        ? Math.max(1, localProfile.talents[talent.id] ?? 0)
+                        : localProfile.talents[talent.id] ?? 0;
+                    const bonus = lv > 0 ? talent.tiers[lv - 1]?.bonusLabel : 'Lv.0';
+                    return (
+                      <div
+                        key={talent.id}
+                        className="p-2 rounded-lg bg-[#07080b] border border-white/10"
+                      >
+                        <div className="text-[10.5px] font-extrabold text-[#ede6d6] truncate">
+                          {talent.name}
                         </div>
-                        {unlocked ? (
-                          <button
-                            type="button"
-                            onClick={() => handleToggleEquipLoadout(item.id, 'monsterRelic')}
-                            className={`shrink-0 px-3 py-1.5 rounded-lg text-[11px] font-extrabold cursor-pointer transition-colors ${
-                              equipped
-                                ? 'bg-rose-600 text-white'
-                                : 'bg-white/10 hover:bg-white/20 text-slate-100'
-                            }`}
-                          >
-                            {equipped ? 'Equipped' : 'Equip'}
-                          </button>
-                        ) : (
-                          <button
-                            type="button"
-                            disabled={!canAfford}
-                            onClick={() => handleUnlockLoadout(item.id)}
-                            className="shrink-0 px-2.5 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-500 disabled:bg-[#1b1920] disabled:text-[#665e56] text-white text-[11px] font-extrabold cursor-pointer disabled:cursor-not-allowed"
-                          >
-                            {item.shardCost} Shards
-                          </button>
-                        )}
+                        <div className="text-[10px] font-mono-num text-amber-300">
+                          Lv.{lv}/{talent.maxLevel} · {bonus}
+                        </div>
                       </div>
-                    </div>
-                  );
-                })}
+                    );
+                  })}
+                </div>
               </div>
             </div>
           )}
@@ -677,7 +695,8 @@ export function ProfileModal({
           {activeTab === 'contracts' && (
             <div className="space-y-2.5" data-testid="profile-contracts-panel">
               <p className="text-[11px] text-[#a89f91]">
-                Unlock higher-tier Cursed Contracts to add them to your match draw pool.
+                Unlock higher-tier Cursed Contracts ({BLOOD_VAULT_PRICES.DIRECT_CONTRACT_BUY} BK
+                direct, or {BLOOD_VAULT_PRICES.CONTRACT_CRATE} BK zero-duplicate Vault Crate).
               </p>
               {CURSED_CONTRACTS.map((contract) => {
                 const rarity = CONTRACT_RARITIES[contract.rarity];
@@ -685,11 +704,8 @@ export function ProfileModal({
                   contract,
                   localProfile.unlockedContractIds,
                 );
-                const cost = contract.unlockCost ?? 0;
-                const usesKeys = contract.unlockCurrency === 'bloodKeys';
-                const canAfford = usesKeys
-                  ? localProfile.bloodKeys >= cost
-                  : localProfile.soulShards >= cost;
+                const price = getDirectCardBloodKeyPrice(contract.rarity);
+                const canAfford = price !== null && localProfile.bloodKeys >= price;
 
                 return (
                   <div
@@ -722,20 +738,16 @@ export function ProfileModal({
                         <span className="shrink-0 px-2 py-1 rounded-md bg-emerald-950/70 border border-emerald-500/40 text-[10px] font-extrabold text-emerald-300 uppercase">
                           Unlocked
                         </span>
-                      ) : (
+                      ) : price !== null ? (
                         <button
                           type="button"
                           disabled={!canAfford}
                           onClick={() => handleUnlockContract(contract)}
-                          className={`shrink-0 px-2.5 py-1.5 rounded-lg text-[10.5px] font-extrabold cursor-pointer disabled:cursor-not-allowed disabled:bg-[#1b1920] disabled:text-[#665e56] ${
-                            usesKeys
-                              ? 'bg-rose-700 hover:bg-rose-600 text-white'
-                              : 'bg-amber-600 hover:bg-amber-500 text-white'
-                          }`}
+                          className="shrink-0 px-2.5 py-1.5 rounded-lg bg-rose-700 hover:bg-rose-600 text-white text-[10.5px] font-extrabold cursor-pointer disabled:cursor-not-allowed disabled:bg-[#1b1920] disabled:text-[#665e56]"
                         >
-                          {cost} {usesKeys ? (cost === 1 ? 'Key' : 'Keys') : 'Shards'}
+                          {price} BK
                         </button>
-                      )}
+                      ) : null}
                     </div>
                   </div>
                 );
@@ -814,6 +826,60 @@ export function ProfileModal({
                         <span className="shrink-0 flex items-center gap-1 px-2 py-1 rounded-md bg-white/[0.04] text-[10px] font-bold text-[#665e56]">
                           <Lock className="w-3 h-3" />
                           <span>LV.{item.unlockLevel}</span>
+                        </span>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+
+              {/* Blood Key Vault Cosmetics */}
+              <div className="space-y-2 pt-2 border-t border-white/[0.08]">
+                <div className="text-[11px] font-bold uppercase tracking-wider text-purple-300">
+                  Blood Key Vault Cosmetics ({BLOOD_VAULT_PRICES.COSMETIC_CRATE} BK Crate)
+                </div>
+                {NIGHTMARE_VAULT_COSMETICS.map((item) => {
+                  const unlocked = localProfile.unlockedCosmeticIds.includes(item.id);
+                  const equipped = localProfile.equippedCosmetics[item.category] === item.id;
+                  return (
+                    <div
+                      key={item.id}
+                      className={`p-2.5 rounded-xl border flex items-center justify-between gap-2 ${
+                        equipped
+                          ? 'bg-[#171222] border-purple-400/75'
+                          : 'bg-[#07080b] border-white/10'
+                      }`}
+                    >
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5">
+                          <span
+                            style={{ backgroundColor: item.accentColor }}
+                            className="w-2 h-2 rounded-full shrink-0"
+                          />
+                          <span className="text-xs font-extrabold text-[#ede6d6] truncate">
+                            {item.name}
+                          </span>
+                        </div>
+                        <div className="text-[10px] text-[#a89f91]">
+                          {COSMETIC_CATEGORY_LABELS[item.category]} · Vault Crate
+                        </div>
+                      </div>
+                      {unlocked ? (
+                        <button
+                          type="button"
+                          onClick={() => handleToggleCosmetic(item.category, item.id)}
+                          className={`shrink-0 px-3 py-1.5 rounded-lg text-[11px] font-extrabold cursor-pointer ${
+                            equipped
+                              ? 'bg-purple-600 text-white'
+                              : 'bg-white/10 hover:bg-white/20 text-slate-100'
+                          }`}
+                        >
+                          {equipped ? 'Equipped' : 'Equip'}
+                        </button>
+                      ) : (
+                        <span className="shrink-0 flex items-center gap-1 px-2 py-1 rounded-md bg-white/[0.04] text-[10px] font-bold text-[#665e56]">
+                          <Lock className="w-3 h-3" />
+                          <span>{BLOOD_VAULT_PRICES.COSMETIC_CRATE} BK</span>
                         </span>
                       )}
                     </div>
