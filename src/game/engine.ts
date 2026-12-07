@@ -39,9 +39,11 @@ import {
 import { GridNav } from './nav';
 import {
   createDefaultSurvivalTalents,
+  getTalentBedMasteryMult,
   getTalentDeepSleepMult,
   getTalentFastHandsBonusPct,
   getTalentNightVisionMult,
+  getTalentPrinterOverclockMult,
   getTalentQuickReflexesCdMult,
   getTalentStartingCashBonus,
   type BlackMarketGearId,
@@ -68,8 +70,12 @@ import {
 import type { MonsterRaceAbilityId, MonsterRaceId } from '../monster/monsterRaces';
 import type { MonsterSkillId } from '../monster/monsterSkills';
 import {
+  EAST_WING_UNLOCK_LEVEL,
+  HELL_ZONE_UNLOCK_LEVEL,
+  WEST_WING_UNLOCK_LEVEL,
   type ForestWing,
   ZONE2_MIN_ACCOUNT_LEVEL,
+  clearTreesForPassagesAndBackDoors,
   computeSawtoothNightIntensity,
   getGateAtThreshold,
   isPointInForest,
@@ -491,15 +497,15 @@ export class GameEngine implements WorldView {
   zombieScaling: AccountZombieScaling = computeAccountLevelZombieScaling(1);
 
   isWestWingUnlocked(): boolean {
-    return this.matchAccountLevel >= 6;
+    return this.matchAccountLevel >= WEST_WING_UNLOCK_LEVEL;
   }
 
   isEastWingUnlocked(): boolean {
-    return this.matchAccountLevel >= 10;
+    return this.matchAccountLevel >= EAST_WING_UNLOCK_LEVEL;
   }
 
   isHellZoneUnlocked(): boolean {
-    return this.matchAccountLevel >= 10;
+    return this.matchAccountLevel >= HELL_ZONE_UNLOCK_LEVEL;
   }
 
   isBlackMarketUnlocked(): boolean {
@@ -966,6 +972,8 @@ export class GameEngine implements WorldView {
       },
       getPlayerSurvivor: () => engine.getPlayerSurvivor(),
       getPlayerContractModifiers: () => engine.getPlayerContractModifiers(),
+      getPlayerBedMasteryMult: () => getTalentBedMasteryMult(engine.activeTalents),
+      getPlayerPrinterOverclockMult: () => getTalentPrinterOverclockMult(engine.activeTalents),
       hasPlayerContract: (contractId) => engine.hasPlayerContract(contractId),
       moveUnclaimedPropToRoom: (prop, rm) => engine.moveUnclaimedPropToRoom(prop, rm),
       isDoorBraceWindowActive: (rm) => engine.isDoorBraceWindowActive(rm),
@@ -1874,7 +1882,7 @@ export class GameEngine implements WorldView {
   }
 
   private createWoodsTrees(): WoodsTree[] {
-    return createWoodsTreesSystem();
+    return clearTreesForPassagesAndBackDoors(createWoodsTreesSystem());
   }
 
   /**
@@ -1974,7 +1982,12 @@ export class GameEngine implements WorldView {
 
     const launchLoadout = launchOverride ?? accountStorageService.consumeMatchLaunchLoadout();
     const profile = accountStorageService.getProfile();
-    this.activeTalents = { ...launchLoadout.talents };
+    this.activeTalents = {
+      ...createDefaultSurvivalTalents(profile.level),
+      ...launchLoadout.talents,
+      bedMastery: launchLoadout.talents?.bedMastery ?? 0,
+      printerOverclock: launchLoadout.talents?.printerOverclock ?? 0,
+    };
     this.activeContraband = launchLoadout.contraband;
     this.safePouchActive = this.activeContraband === 'safe_pouch';
     this.contractRerollsRemaining = this.activeContraband === 'contract_reroll' ? 1 : 0;
@@ -2031,11 +2044,22 @@ export class GameEngine implements WorldView {
           ? SURVIVOR_BASE_SPEED * GEAR_SPEED_BOOTS_MULT
           : SURVIVOR_BASE_SPEED;
         const startMaxHp = hasArmoredVest ? Math.round(100 * GEAR_ARMORED_VEST_HP_MULT) : 100;
-        const playerSlots: [WeaponId, WeaponId | null] | undefined = isHumanSurvivor
-          ? this.configuredWeaponSlots
-            ? [this.configuredWeaponSlots[0], this.configuredWeaponSlots[1]]
-            : [launchLoadout.weaponSlots[0], launchLoadout.weaponSlots[1]]
-          : undefined;
+        let playerSlots: [WeaponId, WeaponId | null] | undefined;
+        if (isHumanSurvivor) {
+          const rawS0 = this.configuredWeaponSlots
+            ? this.configuredWeaponSlots[0]
+            : launchLoadout.weaponSlots[0];
+          const rawS1 = this.configuredWeaponSlots
+            ? this.configuredWeaponSlots[1]
+            : launchLoadout.weaponSlots[1];
+          if (rawS0 !== null) {
+            playerSlots = [rawS0, rawS1 === rawS0 ? null : rawS1];
+          } else if (rawS1 !== null) {
+            playerSlots = [rawS1, null];
+          } else {
+            playerSlots = ['pistol', null];
+          }
+        }
         // Player enters match with equipped weapon(s) ready at permanent level (or configured test level)
         const startWeaponId = playerSlots ? playerSlots[0] : 'pistol';
         const permWeaponLv = Math.max(1, launchLoadout.weaponLevels[startWeaponId] ?? 1);

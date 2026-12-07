@@ -185,6 +185,7 @@ export default function App() {
 
   const [screen, setScreen] = useState<ScreenState>('TITLE');
   const [muted, setMuted] = useState(false);
+  const [canvasGeneration, setCanvasGeneration] = useState(0);
   const [banner, setBanner] = useState<{ text: string; tone: BannerTone } | null>(null);
   const [eventFeed, setEventFeed] = useState<{ text: string; tone: EventFeedTone } | null>(null);
   const [hud, setHud] = useState<HudSnapshot | null>(null);
@@ -349,6 +350,9 @@ export default function App() {
           return prev;
         });
       },
+      onRequestCanvasRemount: () => {
+        setCanvasGeneration((gen) => gen + 1);
+      },
     });
     runtimeRef.current = runtime;
 
@@ -372,6 +376,14 @@ export default function App() {
       runtimeRef.current = null;
     };
   }, [clearMatchmakingTimers, showBanner, showEventFeed, updateBmState]);
+
+  useEffect(() => {
+    if (canvasGeneration === 0) return;
+    const canvas = canvasRef.current;
+    if (canvas && runtimeRef.current) {
+      runtimeRef.current.attachCanvas(canvas);
+    }
+  }, [canvasGeneration]);
 
   const startInstantMatch = useCallback(
     (role: Role, roster?: RosterEntry[]) => {
@@ -830,6 +842,7 @@ export default function App() {
     <main className="game-shell" data-testid="game-shell">
       {/* Isolated 60fps pure Canvas stage */}
       <canvas
+        key={canvasGeneration}
         ref={canvasRef}
         id="gameCanvas"
         data-testid="game-canvas"

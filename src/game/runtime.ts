@@ -24,6 +24,7 @@ export interface RuntimeCallbacks {
   onEventFeed: (text: string, tone: EventFeedTone) => void;
   onMatchEnd: (result: MatchEndResult) => void;
   onPauseChange: (paused: boolean) => void;
+  onRequestCanvasRemount?: () => void;
 }
 
 export function isDrawerInputGuarded(
@@ -65,6 +66,10 @@ export class GameRuntime {
   private peekOriginY = 0;
 
   private resizeObserver: ResizeObserver | null = null;
+  private contextLost = false;
+  private contextLostAtMs = 0;
+  private remountRequested = false;
+  private renderErrorCount = 0;
 
   constructor(
     canvas: HTMLCanvasElement,
@@ -106,6 +111,30 @@ export class GameRuntime {
     this.minimapCanvas = canvas;
   }
 
+  attachCanvas(canvas: HTMLCanvasElement): void {
+    if (this.destroyed) return;
+    if (this.renderer.canvas === canvas) {
+      this.renderer.resize();
+      return;
+    }
+    const prevCanvas = this.renderer.canvas;
+    this.unbindCanvasEvents(prevCanvas);
+    this.contextLost = false;
+    this.contextLostAtMs = 0;
+    this.remountRequested = false;
+    this.renderErrorCount = 0;
+    if (this.renderer.attachCanvas(canvas)) {
+      this.bindCanvasEvents(canvas);
+      this.lastTime = performance.now();
+    }
+  }
+
+  private requestCanvasRemount(): void {
+    if (this.destroyed || this.remountRequested) return;
+    this.remountRequested = true;
+    this.callbacks.onRequestCanvasRemount?.();
+  }
+
   unlockAudio(): void {
     this.audio.unlock();
   }
@@ -135,6 +164,8 @@ export class GameRuntime {
     this.actorController.reset();
     this.setDrawerTarget(null);
     this.clearInputs();
+    this.renderer.resetForMatch();
+    this.lastTime = performance.now();
     this.callbacks.onPauseChange(false);
   }
 
@@ -144,6 +175,7 @@ export class GameRuntime {
     this.actorController.reset();
     this.setDrawerTarget(null);
     this.clearInputs();
+    this.renderer.resetForMatch();
     this.engine.startMatch(lockedRole, finalRoster);
 
     if (startPhase === 'NIGHT') {
@@ -157,6 +189,7 @@ export class GameRuntime {
       this.renderer.cam.y = pl.y;
       this.renderer.clampCam();
     }
+    this.lastTime = performance.now();
     this.callbacks.onPauseChange(false);
     this.emitHudNow();
     if (startPhase !== 'NIGHT') {
@@ -323,6 +356,13 @@ export class GameRuntime {
   private readonly onVisibilityChange = () => {
     if (document.hidden) {
       this.clearInputs();
+    } else {
+      this.lastTime = performance.now();
+      this.renderer.resetOffscreenCaches();
+      this.renderer.resize();
+      if (this.contextLost || this.renderer.isContextLost()) {
+        this.requestCanvasRemount();
+      }
     }
   };
 
@@ -447,17 +487,32 @@ export class GameRuntime {
     this.renderer.resize();
   };
 
-  private bindEvents(): void {
-    const cvs = this.renderer.canvas;
-    window.addEventListener('keydown', this.onKeyDown);
-    window.addEventListener('keyup', this.onKeyUp);
-    window.addEventListener('blur', this.onWindowBlur);
-    window.addEventListener('resize', this.onResize);
-    document.addEventListener('visibilitychange', this.onVisibilityChange);
+  private readonly onContextLost = (e: Event) => {
+    e.preventDefault();
+    this.contextLost = true;
+    this.contextLostAtMs = performance.now();
+    this.renderer.setContextLost(true);
+    this.renderer.resetOffscreenCaches();
+  };
+
+  private readonly onContextRestored = () => {
+    this.contextLost = false;
+    this.contextLostAtMs = 0;
+    this.remountRequested = false;
+    this.renderErrorCount = 0;
+    this.renderer.setContextLost(false);
+    this.renderer.resetOffscreenCaches();
+    this.renderer.resize();
+    this.lastTime = performance.now();
+  };
+
+  private bindCanvasEvents(cvs: HTMLCanvasElement): void {
     cvs.addEventListener('pointerdown', this.onPointerDown);
     cvs.addEventListener('pointermove', this.onPointerMove);
     cvs.addEventListener('pointerup', this.onPointerEnd);
     cvs.addEventListener('pointercancel', this.onPointerEnd);
+    cvs.addEventListener('contextlost', this.onContextLost);
+    cvs.addEventListener('contextrestored', this.onContextRestored);
 
     if (typeof ResizeObserver !== 'undefined' && cvs.parentElement) {
       this.resizeObserver = new ResizeObserver(() => this.renderer.resize());
@@ -465,23 +520,40 @@ export class GameRuntime {
     }
   }
 
+  private unbindCanvasEvents(cvs: HTMLCanvasElement): void {
+    cvs.removeEventListener('pointerdown', this.onPointerDown);
+    cvs.removeEventListener('pointermove', this.onPointerMove);
+    cvs.removeEventListener('pointerup', this.onPointerEnd);
+    cvs.removeEventListener('pointercancel', this.onPointerEnd);
+    cvs.removeEventListener('contextlost', this.onContextLost);
+    cvs.removeEventListener('contextrestored', this.onContextRestored);
+    this.resizeObserver?.disconnect();
+    this.resizeObserver = null;
+  }
+
+  private bindEvents(): void {
+    window.addEventListener('keydown', this.onKeyDown);
+    window.addEventListener('keyup', this.onKeyUp);
+    window.addEventListener('blur', this.onWindowBlur);
+    window.addEventListener('resize', this.onResize);
+    document.addEventListener('visibilitychange', this.onVisibilityChange);
+    this.bindCanvasEvents(this.renderer.canvas);
+  }
+
   private unbindEvents(): void {
-    const cvs = this.renderer.canvas;
     window.removeEventListener('keydown', this.onKeyDown);
     window.removeEventListener('keyup', this.onKeyUp);
     window.removeEventListener('blur', this.onWindowBlur);
     window.removeEventListener('resize', this.onResize);
     document.removeEventListener('visibilitychange', this.onVisibilityChange);
-    cvs.removeEventListener('pointerdown', this.onPointerDown);
-    cvs.removeEventListener('pointermove', this.onPointerMove);
-    cvs.removeEventListener('pointerup', this.onPointerEnd);
-    cvs.removeEventListener('pointercancel', this.onPointerEnd);
-    this.resizeObserver?.disconnect();
+    this.unbindCanvasEvents(this.renderer.canvas);
+    this.renderer.resetOffscreenCaches();
   }
 
   private readonly loop = (now: number) => {
     if (this.destroyed) return;
-    const dt = Math.min((now - this.lastTime) / 1000, Config.MAX_DT);
+    const rawDt = (now - this.lastTime) / 1000;
+    const dt = Number.isFinite(rawDt) && rawDt > 0 ? Math.min(rawDt, Config.MAX_DT) : 0;
     this.lastTime = now;
 
     if (this.engine.mode === 'PLAYING' && !this.renderer.joy.active && !this.bedPeekActive) {
@@ -521,13 +593,35 @@ export class GameRuntime {
         this.emitHudNow();
       }
     }
-    this.renderer.updateCam(dt);
-    this.renderer.render();
+
+    if (this.contextLost || this.renderer.isContextLost()) {
+      if (this.contextLostAtMs <= 0) {
+        this.contextLostAtMs = now;
+      } else if (now - this.contextLostAtMs > 1500) {
+        this.requestCanvasRemount();
+      }
+    } else {
+      try {
+        this.renderer.updateCam(dt);
+        this.renderer.render();
+        this.renderErrorCount = 0;
+      } catch {
+        this.renderErrorCount += 1;
+        this.renderer.resetOffscreenCaches();
+        if (this.renderErrorCount >= 3) {
+          this.requestCanvasRemount();
+        }
+      }
+    }
 
     if (this.minimapCanvas && this.engine.mode === 'PLAYING') {
-      const mCtx = this.minimapCanvas.getContext('2d');
-      if (mCtx) {
-        this.renderer.renderMinimap(mCtx, this.minimapCanvas.width, this.minimapCanvas.height);
+      try {
+        const mCtx = this.minimapCanvas.getContext('2d');
+        if (mCtx) {
+          this.renderer.renderMinimap(mCtx, this.minimapCanvas.width, this.minimapCanvas.height);
+        }
+      } catch {
+        // Isolate minimap canvas errors from main loop
       }
     }
 
@@ -539,6 +633,8 @@ export class GameRuntime {
       }
     }
 
-    this.rafId = requestAnimationFrame(this.loop);
+    if (!this.destroyed) {
+      this.rafId = requestAnimationFrame(this.loop);
+    }
   };
 }

@@ -302,14 +302,12 @@ export function ArsenalLoadoutTab({ profile, onProfileChange }: ShopTabProps) {
   const [notice, setNotice] = useState<string | null>(null);
   const [showLegacyRoom, setShowLegacyRoom] = useState(false);
 
-  const slot1Def = getPermanentWeaponById(profile.equippedWeapons[0]);
-  const slot2Def = profile.equippedWeapons[1]
-    ? getPermanentWeaponById(profile.equippedWeapons[1])
-    : null;
-  const slot1Lv = Math.max(1, profile.weaponLevels[profile.equippedWeapons[0]] ?? 1);
-  const slot2Lv = profile.equippedWeapons[1]
-    ? Math.max(1, profile.weaponLevels[profile.equippedWeapons[1]] ?? 1)
-    : 1;
+  const slot1Id = profile.equippedWeapons[0];
+  const slot2Id = profile.equippedWeapons[1];
+  const slot1Def = slot1Id ? getPermanentWeaponById(slot1Id) : null;
+  const slot2Def = slot2Id ? getPermanentWeaponById(slot2Id) : null;
+  const slot1Lv = slot1Id ? Math.max(1, profile.weaponLevels[slot1Id] ?? 1) : 1;
+  const slot2Lv = slot2Id ? Math.max(1, profile.weaponLevels[slot2Id] ?? 1) : 1;
 
   const canUnlockSlot2 =
     !profile.secondWeaponSlotUnlocked &&
@@ -340,6 +338,16 @@ export function ArsenalLoadoutTab({ profile, onProfileChange }: ShopTabProps) {
 
   const handleEquipSlot = (slot: 0 | 1, weaponId: WeaponId | null) => {
     const res = accountStorageService.equipWeaponSlot(slot, weaponId);
+    if (!res.ok) {
+      setNotice(res.error);
+      return;
+    }
+    onProfileChange(res.profile);
+    setNotice(null);
+  };
+
+  const handleUnequipWeapon = (target: 0 | 1 | WeaponId) => {
+    const res = accountStorageService.unequipWeapon(target);
     if (!res.ok) {
       setNotice(res.error);
       return;
@@ -382,24 +390,49 @@ export function ArsenalLoadoutTab({ profile, onProfileChange }: ShopTabProps) {
 
         <div className="grid grid-cols-2 gap-2">
           {/* Slot 1 */}
-          <div className="p-2.5 rounded-xl bg-[#0e1a2b] border border-sky-500/45 flex flex-col justify-between gap-1.5 min-h-[82px]">
-            <div className="flex items-center justify-between">
+          <div
+            className={`p-2.5 rounded-xl border flex flex-col justify-between gap-1.5 min-h-[82px] ${
+              slot1Def
+                ? 'bg-[#0e1a2b] border-sky-500/45'
+                : 'bg-[#090f1d] border-dashed border-white/15'
+            }`}
+          >
+            <div className="flex items-center justify-between gap-1">
               <span className="text-[10px] font-bold text-sky-300">SLOT 1</span>
-              <span className="text-[10px] font-extrabold text-amber-300 tabular-nums">
-                Lv.{slot1Lv}
-              </span>
-            </div>
-            <div className="flex items-center gap-2 min-w-0">
-              {slot1Def && (
-                <WeaponGeomIcon weaponId={slot1Def.id} color={slot1Def.accentColor} />
-              )}
-              <div className="min-w-0">
-                <div className="text-xs font-extrabold text-white truncate">
-                  {slot1Def?.name ?? profile.equippedWeapons[0]}
+              {slot1Def ? (
+                <div className="flex items-center gap-1.5">
+                  <span className="text-[10px] font-extrabold text-amber-300 tabular-nums">
+                    Lv.{slot1Lv}
+                  </span>
+                  <button
+                    type="button"
+                    data-testid="unequip-slot1"
+                    aria-label="Unequip Slot 1"
+                    onClick={() => handleUnequipWeapon(0)}
+                    className="px-1.5 py-0.5 rounded bg-rose-950/75 hover:bg-rose-800/80 border border-rose-500/40 text-[10px] font-extrabold text-rose-200 leading-none cursor-pointer"
+                  >
+                    ×
+                  </button>
                 </div>
-                <div className="text-[10px] text-slate-400 truncate">Primary Weapon</div>
-              </div>
+              ) : (
+                <span className="text-[10px] font-semibold text-slate-500">Empty</span>
+              )}
             </div>
+            {slot1Def ? (
+              <div className="flex items-center gap-2 min-w-0">
+                <WeaponGeomIcon weaponId={slot1Def.id} color={slot1Def.accentColor} />
+                <div className="min-w-0">
+                  <div className="text-xs font-extrabold text-white truncate">
+                    {slot1Def.name}
+                  </div>
+                  <div className="text-[10px] text-slate-400 truncate">Primary Weapon</div>
+                </div>
+              </div>
+            ) : (
+              <div className="text-[10.5px] text-slate-500 leading-snug">
+                Empty (Starter Pistol fallback)
+              </div>
+            )}
           </div>
 
           {/* Slot 2 */}
@@ -420,14 +453,16 @@ export function ArsenalLoadoutTab({ profile, onProfileChange }: ShopTabProps) {
                     </span>
                     <button
                       type="button"
-                      onClick={() => handleEquipSlot(1, null)}
-                      className="text-[10px] font-bold text-slate-400 hover:text-rose-300 cursor-pointer"
+                      data-testid="unequip-slot2"
+                      aria-label="Unequip Slot 2"
+                      onClick={() => handleUnequipWeapon(1)}
+                      className="px-1.5 py-0.5 rounded bg-rose-950/75 hover:bg-rose-800/80 border border-rose-500/40 text-[10px] font-extrabold text-rose-200 leading-none cursor-pointer"
                     >
-                      Clear
+                      ×
                     </button>
                   </div>
                 ) : (
-                  <span className="text-[10px] font-semibold text-slate-500">Ready</span>
+                  <span className="text-[10px] font-semibold text-slate-500">Empty</span>
                 )}
               </div>
               {slot2Def ? (
@@ -565,8 +600,8 @@ export function ArsenalLoadoutTab({ profile, onProfileChange }: ShopTabProps) {
                 </div>
 
                 {unlocked && (
-                  <div className="flex items-center justify-between gap-1.5 pt-1.5 border-t border-white/10">
-                    <div className="flex items-center gap-1.5">
+                  <div className="flex flex-wrap items-center justify-between gap-1.5 pt-1.5 border-t border-white/10">
+                    <div className="flex flex-wrap items-center gap-1.5">
                       <button
                         type="button"
                         data-testid={`equip-slot1-${w.id}`}
@@ -596,6 +631,17 @@ export function ArsenalLoadoutTab({ profile, onProfileChange }: ShopTabProps) {
                           }`}
                         >
                           {inSlot2 ? 'SLOT 2 ✓' : 'EQUIP S2'}
+                        </button>
+                      )}
+
+                      {(inSlot1 || inSlot2) && (
+                        <button
+                          type="button"
+                          data-testid={`unequip-weapon-${w.id}`}
+                          onClick={() => handleUnequipWeapon(w.id)}
+                          className="min-h-[30px] px-2.5 rounded-lg text-[10px] font-extrabold whitespace-nowrap bg-rose-950/75 hover:bg-rose-800/80 border border-rose-500/45 text-rose-200 transition-colors cursor-pointer"
+                        >
+                          UNEQUIP
                         </button>
                       )}
                     </div>
@@ -725,10 +771,12 @@ export function SurvivalTalentsTab({ profile, onProfileChange }: ShopTabProps) {
         <div>
           <h2 className="text-xs font-extrabold tracking-wide text-white">Survival Talents</h2>
           <p className="text-[10px] text-slate-400">
-            Utility, scouting, dash cooldown &amp; Smuggler Pocket caps
+            Economy income, utility, dash cooldown &amp; Smuggler Pocket caps
           </p>
         </div>
-        <span className="text-[10px] font-bold text-amber-300">6 Talents</span>
+        <span className="text-[10px] font-bold text-amber-300">
+          {SURVIVAL_TALENT_CATALOG.length} Talents
+        </span>
       </div>
 
       <div className="flex flex-col gap-2">
@@ -796,7 +844,7 @@ export function SurvivalTalentsTab({ profile, onProfileChange }: ShopTabProps) {
                         {nextTier.shardCost > 0 && (
                           <span className="inline-flex items-center gap-0.5">
                             <ShardGeomIcon className="w-3 h-3" />
-                            {nextTier.shardCost}
+                            {nextTier.shardCost.toLocaleString()}
                           </span>
                         )}
                         {nextTier.emeraldCost > 0 && (

@@ -109,8 +109,12 @@ export function TitleScreen({ onPlay }: TitleScreenProps) {
   const canToggleOffering = offeringActive || profile.bloodKeys >= offeringCost;
   const bounty = getWinStreakBounty(profile.winStreak);
 
-  const slot1Weapon = getPermanentWeaponById(profile.equippedWeapons[0]);
-  const slot1Lv = Math.max(1, profile.weaponLevels[profile.equippedWeapons[0]] ?? 1);
+  const slot1Weapon = profile.equippedWeapons[0]
+    ? getPermanentWeaponById(profile.equippedWeapons[0])
+    : null;
+  const slot1Lv = profile.equippedWeapons[0]
+    ? Math.max(1, profile.weaponLevels[profile.equippedWeapons[0]] ?? 1)
+    : 1;
   const slot2Weapon = profile.equippedWeapons[1]
     ? getPermanentWeaponById(profile.equippedWeapons[1])
     : null;
@@ -392,7 +396,7 @@ export function TitleScreen({ onPlay }: TitleScreenProps) {
                 >
                   <span className="text-[10px] font-bold text-sky-300">2-Slot Arsenal</span>
                   <span className="mt-0.5 text-[11px] font-extrabold text-white truncate">
-                    S1: {slot1Weapon?.name ?? profile.equippedWeapons[0]} Lv.{slot1Lv}
+                    {slot1Weapon ? `S1: ${slot1Weapon.name} Lv.${slot1Lv}` : 'S1: Empty Slot'}
                   </span>
                   <span className="mt-0.5 text-[10px] text-slate-400 truncate">
                     {profile.secondWeaponSlotUnlocked

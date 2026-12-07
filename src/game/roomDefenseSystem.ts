@@ -106,6 +106,8 @@ export interface RoomDefenseContext {
   readonly onEventFeed: ((text: string, tone: EventFeedTone) => void) | null;
   getPlayerSurvivor(): Survivor | null;
   getPlayerContractModifiers(): ContractModifiers;
+  getPlayerBedMasteryMult?(): number;
+  getPlayerPrinterOverclockMult?(): number;
   hasPlayerContract(contractId: string): boolean;
   moveUnclaimedPropToRoom(prop: UnclaimedRoomProp, rm: Room): void;
   isDoorBraceWindowActive(rm: Room): boolean;
@@ -419,15 +421,16 @@ export function getEffectiveBedIncome(
   const bedCfg = Config.BEDS[bedLv] ?? Config.BEDS[0];
   const bedActive = s.isSleeping || (s.isPlayer && ctx.hasPlayerContract('shadow_twin'));
   if (!bedActive) return 0;
+  const bedMult = s.isPlayer ? (ctx.getPlayerBedMasteryMult?.() ?? 1) : 1;
 
   if (s.isPlayer && ctx.hasPlayerContract('shrine_addict')) {
     // Shrine Addict: Bed Overdrive = 3x income; without Overdrive base Bed income is $0/s
-    return ctx.bedOverdriveT > 0 ? bedCfg.inc * 3 : 0;
+    return ctx.bedOverdriveT > 0 ? bedCfg.inc * 3 * bedMult : 0;
   }
   if (s.isPlayer && ctx.bedOverdriveT > 0) {
-    return bedCfg.overdriveInc;
+    return bedCfg.overdriveInc * bedMult;
   }
-  return bedCfg.inc;
+  return bedCfg.inc * bedMult;
 }
 
 export function getIncomeRate(ctx: RoomDefenseContext, s: Survivor): number {
@@ -435,11 +438,12 @@ export function getIncomeRate(ctx: RoomDefenseContext, s: Survivor): number {
   const r = ctx.rooms[s.roomId];
   let tot = getEffectiveBedIncome(ctx, s, r.bedLv);
   if (r.powerCutT <= 0) {
+    const printerMult = s.isPlayer ? (ctx.getPlayerPrinterOverclockMult?.() ?? 1) : 1;
     for (let i = 0; i < r.slots.length; i++) {
       const sl = r.slots[i];
       if (sl.building && sl.building.kind === 'printer') {
         const boost = 1 + getSlotOverclockBonus(r, i);
-        tot += Config.PRINTERS[sl.building.lv].inc * boost;
+        tot += Config.PRINTERS[sl.building.lv].inc * boost * printerMult;
       }
     }
   }
@@ -816,6 +820,7 @@ export function updateRooms(ctx: RoomDefenseContext, dt: number): void {
               Math.round(
                 Config.PRINTERS[b.lv].inc *
                   boostMult *
+                  (ctx.getPlayerPrinterOverclockMult?.() ?? 1) *
                   ctx.getPlayerContractModifiers().incomeMult *
                   graveRobberMult *
                   bloodMoonMult *

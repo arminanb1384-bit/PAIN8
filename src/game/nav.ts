@@ -1,12 +1,23 @@
 import { Config } from './config';
 import type { Room, TileCoord, Vec2, WoodsTree } from './types';
 import {
+  EAST_WING_UNLOCK_LEVEL,
   FOREST_GATES,
+  HELL_ZONE_UNLOCK_LEVEL,
+  ROOM_BACK_DOORS,
+  WEST_WING_UNLOCK_LEVEL,
   type ForestGateDef,
   type ForestWing,
+  type RoomBackDoorDef,
   estimateForestTravelDist,
+  getRoomBackDoorAtTile,
   isPointInForest,
 } from './worldGeometry';
+
+type TransitionPortal = Pick<
+  ForestGateDef,
+  'x' | 'y' | 'insideX' | 'insideY' | 'outsideX' | 'outsideY'
+>;
 
 export interface CollidableActor {
   id: string | number;
@@ -42,21 +53,38 @@ export class GridNav {
   }
 
   isWestGateUnlocked(): boolean {
-    return this.accountLevel >= 6;
+    return this.accountLevel >= WEST_WING_UNLOCK_LEVEL;
   }
 
   isEastGateUnlocked(): boolean {
-    return this.accountLevel >= 10;
+    return this.accountLevel >= EAST_WING_UNLOCK_LEVEL;
   }
 
   isHellZoneUnlocked(): boolean {
-    return this.accountLevel >= 10;
+    return this.accountLevel >= HELL_ZONE_UNLOCK_LEVEL;
   }
 
   isForestWingUnlocked(wing: ForestWing): boolean {
     if (wing === 'west') return this.isWestGateUnlocked();
     if (wing === 'east') return this.isEastGateUnlocked();
     return true;
+  }
+
+  private canSurvivorUseBackDoor(
+    backDoor: RoomBackDoorDef,
+    rooms: readonly Room[],
+    actorId: string,
+  ): boolean {
+    if (!this.isForestWingUnlocked(backDoor.wing)) return false;
+    for (let i = 0; i < rooms.length; i++) {
+      const rm = rooms[i];
+      if (rm.id !== backDoor.roomId) continue;
+      if (rm.ownerId === actorId) return true;
+      if (rm.isRuined || rm.doorBroken) return true;
+      if (rm.ownerId === null && !(rm.tempClosedT && rm.tempClosedT > 0)) return true;
+      return false;
+    }
+    return false;
   }
 
   setWoodsTrees(trees: readonly WoodsTree[]): void {
@@ -206,7 +234,17 @@ export class GridNav {
   ): boolean {
     if (c < 0 || c >= this.cols || r < 0 || r >= this.rows) return true;
     const val = this.map[r][c];
-    if (val === 1) return true;
+    if (val === 1) {
+      // Back Door wall tiles stay blocked by default for Monster (isMonster=true) and Forest zombies (numeric id).
+      // Only eligible survivors may pass cleanly when the adjacent Forest wing is unlocked.
+      if (!isMonster && typeof actor.id === 'string') {
+        const backDoor = getRoomBackDoorAtTile(c, r);
+        if (backDoor && this.canSurvivorUseBackDoor(backDoor, rooms, actor.id)) {
+          return false;
+        }
+      }
+      return true;
+    }
     if (val === 4) {
       if (c === 0 && r >= 19 && r <= 21) return !this.isWestGateUnlocked();
       if (c === this.cols - 1 && r >= 19 && r <= 21) return !this.isEastGateUnlocked();
@@ -240,52 +278,98 @@ export class GridNav {
     return false;
   }
 
+  private scoreTransitionPortal(
+    p: TransitionPortal,
+    sx: number,
+    sy: number,
+    tx: number,
+    ty: number,
+    startInForest: boolean,
+    goalInForest: boolean,
+    avoidThreat?: { x: number; y: number; weight?: number },
+  ): number {
+    const leg1 = startInForest
+      ? estimateForestTravelDist(sx, sy, p.outsideX, p.outsideY)
+      : Math.hypot(p.insideX - sx, p.insideY - sy);
+    const leg2 = goalInForest
+      ? estimateForestTravelDist(p.outsideX, p.outsideY, tx, ty)
+      : Math.hypot(tx - p.insideX, ty - p.insideY);
+    let score = leg1 + leg2;
+    if (avoidThreat) {
+      const threatDistToGate = Math.hypot(p.x - avoidThreat.x, p.y - avoidThreat.y);
+      const weight = avoidThreat.weight ?? 420;
+      if (threatDistToGate < 260) {
+        score += ((260 - threatDistToGate) / 260) * weight;
+      }
+      const segDx = p.outsideX - sx;
+      const segDy = p.outsideY - sy;
+      const segLenSq = segDx * segDx + segDy * segDy;
+      if (segLenSq > 400) {
+        const t = Math.max(
+          0,
+          Math.min(1, ((avoidThreat.x - sx) * segDx + (avoidThreat.y - sy) * segDy) / segLenSq),
+        );
+        const px = sx + segDx * t;
+        const py = sy + segDy * t;
+        const perpDist = Math.hypot(avoidThreat.x - px, avoidThreat.y - py);
+        if (perpDist < 120) {
+          score += ((120 - perpDist) / 120) * (weight * 0.85);
+        }
+      }
+    }
+    return score;
+  }
+
   private pickUnlockedTransitionGate(
     sx: number,
     sy: number,
     tx: number,
     ty: number,
+    rooms: readonly Room[],
+    actor: Pick<CollidableActor, 'id'>,
+    isMonster: boolean,
     avoidThreat?: { x: number; y: number; weight?: number },
-  ): ForestGateDef {
+  ): TransitionPortal {
     const startInForest = isPointInForest(sx, sy);
     const goalInForest = isPointInForest(tx, ty);
-    let best = FOREST_GATES[0];
+    let best: TransitionPortal = FOREST_GATES[0];
     let bestScore = Number.POSITIVE_INFINITY;
     for (let i = 0; i < FOREST_GATES.length; i++) {
       const g = FOREST_GATES[i];
       if (!this.isForestWingUnlocked(g.id)) continue;
-      const leg1 = startInForest
-        ? estimateForestTravelDist(sx, sy, g.outsideX, g.outsideY)
-        : Math.hypot(g.insideX - sx, g.insideY - sy);
-      const leg2 = goalInForest
-        ? estimateForestTravelDist(g.outsideX, g.outsideY, tx, ty)
-        : Math.hypot(tx - g.insideX, ty - g.insideY);
-      let score = leg1 + leg2;
-      if (avoidThreat) {
-        const threatDistToGate = Math.hypot(g.x - avoidThreat.x, g.y - avoidThreat.y);
-        const weight = avoidThreat.weight ?? 420;
-        if (threatDistToGate < 260) {
-          score += ((260 - threatDistToGate) / 260) * weight;
-        }
-        const segDx = g.outsideX - sx;
-        const segDy = g.outsideY - sy;
-        const segLenSq = segDx * segDx + segDy * segDy;
-        if (segLenSq > 400) {
-          const t = Math.max(
-            0,
-            Math.min(1, ((avoidThreat.x - sx) * segDx + (avoidThreat.y - sy) * segDy) / segLenSq),
-          );
-          const px = sx + segDx * t;
-          const py = sy + segDy * t;
-          const perpDist = Math.hypot(avoidThreat.x - px, avoidThreat.y - py);
-          if (perpDist < 120) {
-            score += ((120 - perpDist) / 120) * (weight * 0.85);
-          }
-        }
-      }
+      const score = this.scoreTransitionPortal(
+        g,
+        sx,
+        sy,
+        tx,
+        ty,
+        startInForest,
+        goalInForest,
+        avoidThreat,
+      );
       if (score < bestScore) {
         bestScore = score;
         best = g;
+      }
+    }
+    if (!isMonster && typeof actor.id === 'string') {
+      for (let i = 0; i < ROOM_BACK_DOORS.length; i++) {
+        const bd = ROOM_BACK_DOORS[i];
+        if (!this.canSurvivorUseBackDoor(bd, rooms, actor.id)) continue;
+        const score = this.scoreTransitionPortal(
+          bd,
+          sx,
+          sy,
+          tx,
+          ty,
+          startInForest,
+          goalInForest,
+          avoidThreat,
+        );
+        if (score < bestScore) {
+          bestScore = score;
+          best = bd;
+        }
       }
     }
     return best;
@@ -414,9 +498,18 @@ export class GridNav {
       return this.buildForestToForestPath(sx, sy, tx, ty);
     }
 
-    // 2. Returning from 3-sided Forest into the Mansion via best unlocked Forest Gate
+    // 2. Returning from 3-sided Forest into the Mansion via best unlocked Forest Gate or Back Door
     if (startInForest && !goalInForest) {
-      const gate = this.pickUnlockedTransitionGate(sx, sy, tx, ty, avoidThreat);
+      const gate = this.pickUnlockedTransitionGate(
+        sx,
+        sy,
+        tx,
+        ty,
+        rooms,
+        actor,
+        isMonster,
+        avoidThreat,
+      );
       const approach = this.buildForestToForestPath(sx, sy, gate.outsideX, gate.outsideY);
       const innerPath = this.findMansionPath(
         gate.insideX,
@@ -432,7 +525,16 @@ export class GridNav {
 
     // 3. Heading from Mansion out into any unlocked wing of the 3-sided Forest
     if (!startInForest && goalInForest) {
-      const gate = this.pickUnlockedTransitionGate(sx, sy, tx, ty, avoidThreat);
+      const gate = this.pickUnlockedTransitionGate(
+        sx,
+        sy,
+        tx,
+        ty,
+        rooms,
+        actor,
+        isMonster,
+        avoidThreat,
+      );
       const toGate = this.findMansionPath(
         sx,
         sy,

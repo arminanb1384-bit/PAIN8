@@ -218,7 +218,9 @@ export function ProfileModal({
     { label: 'Best Time', value: formatDuration(localProfile.stats.bestSurvivalTime) },
   ];
 
-  const slot1Weapon = getPermanentWeaponById(localProfile.equippedWeapons[0]);
+  const slot1Weapon = localProfile.equippedWeapons[0]
+    ? getPermanentWeaponById(localProfile.equippedWeapons[0])
+    : null;
   const slot2Weapon = localProfile.equippedWeapons[1]
     ? getPermanentWeaponById(localProfile.equippedWeapons[1])
     : null;
@@ -543,10 +545,12 @@ export function ProfileModal({
                   <div className="p-2.5 rounded-xl bg-[#0e1826] border border-sky-400/50">
                     <div className="text-[10px] font-bold text-sky-300">SLOT 1</div>
                     <div className="mt-0.5 text-xs font-extrabold text-[#ede6d6] truncate">
-                      {slot1Weapon?.name ?? localProfile.equippedWeapons[0]}
+                      {slot1Weapon?.name ?? localProfile.equippedWeapons[0] ?? 'Empty'}
                     </div>
                     <div className="text-[10px] text-amber-300 font-mono-num">
-                      Lv.{Math.max(1, localProfile.weaponLevels[localProfile.equippedWeapons[0]] ?? 1)}
+                      {localProfile.equippedWeapons[0]
+                        ? `Lv.${Math.max(1, localProfile.weaponLevels[localProfile.equippedWeapons[0]] ?? 1)}`
+                        : 'Starter Pistol fallback'}
                     </div>
                   </div>
                   <div

@@ -3,10 +3,139 @@ import type { GamePhase, Vec2, WoodsTree } from './types';
 
 export type ForestWing = 'north' | 'west' | 'east';
 
+export const WEST_WING_UNLOCK_LEVEL = 6;
+export const EAST_WING_UNLOCK_LEVEL = 10;
+export const HELL_ZONE_UNLOCK_LEVEL = 10;
 export const ZONE2_MIN_ACCOUNT_LEVEL = 15;
 export const MINI_BOSS_MIN_ACCOUNT_LEVEL = 30;
 /** Radial depth outside the Mansion perimeter where Zone 2 (Deep Forest) begins. */
 export const ZONE2_INNER_DEPTH = 320;
+
+export interface ForestCornerPassageDef {
+  readonly wing: 'west' | 'east';
+  readonly x: number;
+  readonly y: number;
+  readonly clearMinX: number;
+  readonly clearMaxX: number;
+  readonly clearMinY: number;
+  readonly clearMaxY: number;
+  readonly label: string;
+}
+
+/**
+ * Single Source of Truth for the seamless North <-> West and North <-> East
+ * Forest-to-Forest corner passages across y = 0.
+ */
+export const FOREST_CORNER_PASSAGES: ReadonlyArray<ForestCornerPassageDef> = [
+  {
+    wing: 'west',
+    x: -110,
+    y: 0,
+    clearMinX: -190,
+    clearMaxX: -30,
+    clearMinY: -130,
+    clearMaxY: 95,
+    label: '▲ N ⇄ W ▼',
+  },
+  {
+    wing: 'east',
+    x: Config.WORLD_W + 110,
+    y: 0,
+    clearMinX: Config.WORLD_W + 30,
+    clearMaxX: Config.WORLD_W + 190,
+    clearMinY: -130,
+    clearMaxY: 95,
+    label: '▲ N ⇄ E ▼',
+  },
+];
+
+export interface RoomBackDoorDef {
+  readonly roomId: number;
+  readonly wing: 'west' | 'east';
+  readonly wallCol: number;
+  readonly rows: readonly [number, number];
+  readonly x: number;
+  readonly y: number;
+  readonly insideX: number;
+  readonly insideY: number;
+  readonly outsideX: number;
+  readonly outsideY: number;
+}
+
+/**
+ * Single Source of Truth for the 4 Two-Door Mansion Rooms (Rooms 0, 1, 2, 3):
+ * 2 West-facing Survivor Back Doors (Rooms 0 & 2 -> West Forest)
+ * and 2 East-facing Survivor Back Doors (Rooms 1 & 3 -> East Forest).
+ * Rooms 4 & 5 remain 1-door South bunker rooms adjacent to the Grand Forest Corridor.
+ */
+export const ROOM_BACK_DOORS: ReadonlyArray<RoomBackDoorDef> = [
+  {
+    roomId: 0,
+    wing: 'west',
+    wallCol: 0,
+    rows: [4, 5],
+    x: Config.TILE * 0.5,
+    y: 5 * Config.TILE,
+    insideX: 1.5 * Config.TILE,
+    insideY: 5 * Config.TILE,
+    outsideX: -26,
+    outsideY: 5 * Config.TILE,
+  },
+  {
+    roomId: 1,
+    wing: 'east',
+    wallCol: Config.COLS - 1,
+    rows: [4, 5],
+    x: (Config.COLS - 0.5) * Config.TILE,
+    y: 5 * Config.TILE,
+    insideX: (Config.COLS - 1.5) * Config.TILE,
+    insideY: 5 * Config.TILE,
+    outsideX: Config.WORLD_W + 26,
+    outsideY: 5 * Config.TILE,
+  },
+  {
+    roomId: 2,
+    wing: 'west',
+    wallCol: 0,
+    rows: [13, 14],
+    x: Config.TILE * 0.5,
+    y: 14 * Config.TILE,
+    insideX: 1.5 * Config.TILE,
+    insideY: 14 * Config.TILE,
+    outsideX: -26,
+    outsideY: 14 * Config.TILE,
+  },
+  {
+    roomId: 3,
+    wing: 'east',
+    wallCol: Config.COLS - 1,
+    rows: [13, 14],
+    x: (Config.COLS - 0.5) * Config.TILE,
+    y: 14 * Config.TILE,
+    insideX: (Config.COLS - 1.5) * Config.TILE,
+    insideY: 14 * Config.TILE,
+    outsideX: Config.WORLD_W + 26,
+    outsideY: 14 * Config.TILE,
+  },
+];
+
+export function getRoomBackDoorByRoomId(roomId: number): RoomBackDoorDef | null {
+  for (let i = 0; i < ROOM_BACK_DOORS.length; i++) {
+    if (ROOM_BACK_DOORS[i].roomId === roomId) return ROOM_BACK_DOORS[i];
+  }
+  return null;
+}
+
+export function getRoomBackDoorAtTile(col: number, row: number): RoomBackDoorDef | null {
+  if (col !== 0 && col !== Config.COLS - 1) return null;
+  for (let i = 0; i < ROOM_BACK_DOORS.length; i++) {
+    const bd = ROOM_BACK_DOORS[i];
+    if (bd.wallCol === col && (row === bd.rows[0] || row === bd.rows[1])) {
+      return bd;
+    }
+  }
+  return null;
+}
 
 export interface ForestGateDef {
   readonly id: ForestWing;
@@ -411,6 +540,47 @@ export function thinTreesForZone2(trees: WoodsTree[]): WoodsTree[] {
       result.push(t);
     }
     zone2Idx++;
+  }
+  return result;
+}
+
+/**
+ * Keeps NW/NE Forest-to-Forest corner passages and all 4 Room Back Door exterior aprons
+ * completely clear of tree trunks so movement stays snag-free in both collision and visuals.
+ */
+export function clearTreesForPassagesAndBackDoors(trees: WoodsTree[]): WoodsTree[] {
+  const result: WoodsTree[] = [];
+  for (let i = 0; i < trees.length; i++) {
+    const t = trees[i];
+    let obstructed = false;
+
+    for (let pi = 0; pi < FOREST_CORNER_PASSAGES.length; pi++) {
+      const cp = FOREST_CORNER_PASSAGES[pi];
+      if (
+        t.x + t.r >= cp.clearMinX &&
+        t.x - t.r <= cp.clearMaxX &&
+        t.y + t.r >= cp.clearMinY &&
+        t.y - t.r <= cp.clearMaxY
+      ) {
+        obstructed = true;
+        break;
+      }
+    }
+    if (obstructed) continue;
+
+    for (let bi = 0; bi < ROOM_BACK_DOORS.length; bi++) {
+      const bd = ROOM_BACK_DOORS[bi];
+      const clearR = 68 + t.r;
+      const dx = t.x - bd.outsideX;
+      const dy = t.y - bd.outsideY;
+      if (dx * dx + dy * dy < clearR * clearR) {
+        obstructed = true;
+        break;
+      }
+    }
+    if (!obstructed) {
+      result.push(t);
+    }
   }
   return result;
 }

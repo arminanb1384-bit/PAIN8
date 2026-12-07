@@ -147,7 +147,7 @@ export interface LastMatchRewardSnapshot {
 }
 
 export interface MatchLaunchLoadout {
-  weaponSlots: [WeaponId, WeaponId | null];
+  weaponSlots: [WeaponId | null, WeaponId | null];
   weaponLevels: Partial<Record<WeaponId, number>>;
   carryInEmeralds: number;
   contraband: ContrabandId | null;
@@ -176,7 +176,7 @@ export interface PlayerProfile {
   unlockedWeapons: WeaponId[];
   weaponLevels: Partial<Record<WeaponId, number>>;
   secondWeaponSlotUnlocked: boolean;
-  equippedWeapons: [WeaponId, WeaponId | null];
+  equippedWeapons: [WeaponId | null, WeaponId | null];
   carryInEmeralds: number;
   talents: SurvivalTalentLevels;
   contrabandStash: ContrabandStash;
@@ -740,27 +740,38 @@ export function validateAndNormalizeProfile(raw: unknown): PlayerProfile | null 
   }
 
   const secondWeaponSlotUnlocked = Boolean(obj.secondWeaponSlotUnlocked);
-  const rawEqWeapons = Array.isArray(obj.equippedWeapons) ? obj.equippedWeapons : [];
-  const rawSlot0 = typeof rawEqWeapons[0] === 'string' ? (rawEqWeapons[0] as WeaponId) : 'pistol';
+  const hasEqWeapons = Array.isArray(obj.equippedWeapons) && obj.equippedWeapons.length > 0;
+  const rawEqWeapons = hasEqWeapons ? (obj.equippedWeapons as unknown[]) : [];
+  const rawSlot0 = rawEqWeapons[0];
   const rawSlot1 = typeof rawEqWeapons[1] === 'string' ? (rawEqWeapons[1] as WeaponId) : null;
-  const slot0: WeaponId = unlockedWeapons.includes(rawSlot0) ? rawSlot0 : 'pistol';
+  const slot0: WeaponId | null = !hasEqWeapons
+    ? 'pistol'
+    : rawSlot0 === null
+      ? null
+      : typeof rawSlot0 === 'string' && unlockedWeapons.includes(rawSlot0 as WeaponId)
+        ? (rawSlot0 as WeaponId)
+        : 'pistol';
   const slot1: WeaponId | null =
-    secondWeaponSlotUnlocked && rawSlot1 && unlockedWeapons.includes(rawSlot1) ? rawSlot1 : null;
-  const equippedWeapons: [WeaponId, WeaponId | null] = [slot0, slot1];
+    secondWeaponSlotUnlocked && rawSlot1 && unlockedWeapons.includes(rawSlot1) && rawSlot1 !== slot0
+      ? rawSlot1
+      : null;
+  const equippedWeapons: [WeaponId | null, WeaponId | null] = [slot0, slot1];
 
-  // 6 Survival Talents
+  // Survival Talents (safe migration: default missing bedMastery / printerOverclock with ?? 0)
   const rawTalents = (obj.talents && typeof obj.talents === 'object'
     ? obj.talents
     : {}) as Record<string, unknown>;
   const talents: SurvivalTalentLevels = createDefaultSurvivalTalents(level);
   for (let i = 0; i < SURVIVAL_TALENT_CATALOG.length; i++) {
     const tDef = SURVIVAL_TALENT_CATALOG[i];
-    const rawVal = rawTalents[tDef.id];
+    const rawVal = rawTalents[tDef.id] ?? 0;
     const parsedLv =
       typeof rawVal === 'number' && Number.isFinite(rawVal) ? Math.floor(rawVal) : 0;
     const minLv = tDef.id === 'smuggler_pocket' && level >= 5 ? 1 : 0;
     talents[tDef.id] = Math.max(minLv, Math.min(tDef.maxLevel, parsedLv));
   }
+  talents.bedMastery = talents.bedMastery ?? 0;
+  talents.printerOverclock = talents.printerOverclock ?? 0;
 
   const smugglerCap = getSmugglerPocketCap(talents, level);
   const carryInEmeralds = Math.min(
@@ -1196,31 +1207,44 @@ export class AccountStorageService {
     weaponId: WeaponId | null,
   ): { ok: true; profile: PlayerProfile } | { ok: false; error: string } {
     const current = this.getProfile();
-    if (slot === 1 && !current.secondWeaponSlotUnlocked) {
+    if (slot === 1 && weaponId !== null && !current.secondWeaponSlotUnlocked) {
       return { ok: false, error: '2nd Weapon Slot is locked (unlocks at Lv.8 for 500 SS + 3E).' };
     }
-    if (slot === 0 && weaponId === null) {
-      return { ok: false, error: 'Primary weapon slot cannot be empty.' };
-    }
-    if (weaponId !== null) {
-      if (!current.unlockedWeapons.includes(weaponId)) {
-        return { ok: false, error: 'Weapon is not unlocked yet.' };
-      }
+    if (weaponId !== null && !current.unlockedWeapons.includes(weaponId)) {
+      return { ok: false, error: 'Weapon is not unlocked yet.' };
     }
 
-    const nextSlots: [WeaponId, WeaponId | null] = [
+    const nextSlots: [WeaponId | null, WeaponId | null] = [
       current.equippedWeapons[0],
       current.equippedWeapons[1],
     ];
-    if (slot === 0 && weaponId !== null) {
+    if (slot === 0) {
       nextSlots[0] = weaponId;
-      if (nextSlots[1] === weaponId) {
+      if (weaponId !== null && nextSlots[1] === weaponId) {
         nextSlots[1] = null;
       }
-    } else if (slot === 1) {
-      nextSlots[1] = weaponId === nextSlots[0] ? null : weaponId;
+    } else {
+      nextSlots[1] = weaponId !== null && weaponId === nextSlots[0] ? null : weaponId;
     }
 
+    const updated = this.saveProfile({
+      ...current,
+      equippedWeapons: nextSlots,
+    });
+    return { ok: true, profile: updated };
+  }
+
+  unequipWeapon(
+    target: 0 | 1 | WeaponId,
+  ): { ok: true; profile: PlayerProfile } | { ok: false; error: string } {
+    if (target === 0 || target === 1) {
+      return this.equipWeaponSlot(target, null);
+    }
+    const current = this.getProfile();
+    const nextSlots: [WeaponId | null, WeaponId | null] = [
+      current.equippedWeapons[0] === target ? null : current.equippedWeapons[0],
+      current.equippedWeapons[1] === target ? null : current.equippedWeapons[1],
+    ];
     const updated = this.saveProfile({
       ...current,
       equippedWeapons: nextSlots,
@@ -1385,7 +1409,12 @@ export class AccountStorageService {
       weaponLevels: { ...current.weaponLevels },
       carryInEmeralds: actualCarryIn,
       contraband: activeContraband,
-      talents: { ...current.talents },
+      talents: {
+        ...createDefaultSurvivalTalents(current.level),
+        ...current.talents,
+        bedMastery: current.talents.bedMastery ?? 0,
+        printerOverclock: current.talents.printerOverclock ?? 0,
+      },
     };
   }
 

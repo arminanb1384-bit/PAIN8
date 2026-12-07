@@ -37,7 +37,9 @@ export type SurvivalTalentId =
   | 'night_vision'
   | 'deep_sleep'
   | 'quick_reflexes'
-  | 'smuggler_pocket';
+  | 'smuggler_pocket'
+  | 'bedMastery'
+  | 'printerOverclock';
 
 export type SurvivalTalentLevels = Record<SurvivalTalentId, number>;
 
@@ -683,6 +685,36 @@ export const SURVIVAL_TALENT_CATALOG: readonly SurvivalTalentDef[] = [
       { level: 3, shardCost: 900, emeraldCost: 10, requiredAccountLevel: 22, bonusLabel: 'Cap 3E' },
     ],
   },
+  {
+    id: 'bedMastery',
+    name: 'Bed Mastery',
+    maxLevel: 5,
+    totalShardCost: 2800,
+    description: 'Increase Bed passive & Overdrive Cash income by +6% to +30%.',
+    accentColor: '#facc15',
+    tiers: [
+      { level: 1, shardCost: 150, emeraldCost: 0, requiredAccountLevel: 1, bonusLabel: '+6%' },
+      { level: 2, shardCost: 300, emeraldCost: 0, requiredAccountLevel: 1, bonusLabel: '+12%' },
+      { level: 3, shardCost: 500, emeraldCost: 0, requiredAccountLevel: 1, bonusLabel: '+18%' },
+      { level: 4, shardCost: 750, emeraldCost: 0, requiredAccountLevel: 1, bonusLabel: '+24%' },
+      { level: 5, shardCost: 1100, emeraldCost: 0, requiredAccountLevel: 1, bonusLabel: '+30%' },
+    ],
+  },
+  {
+    id: 'printerOverclock',
+    name: 'Printer Overclock',
+    maxLevel: 5,
+    totalShardCost: 2800,
+    description: 'Increase Money Printer Cash income by +6% to +30%.',
+    accentColor: '#34d399',
+    tiers: [
+      { level: 1, shardCost: 150, emeraldCost: 0, requiredAccountLevel: 1, bonusLabel: '+6%' },
+      { level: 2, shardCost: 300, emeraldCost: 0, requiredAccountLevel: 1, bonusLabel: '+12%' },
+      { level: 3, shardCost: 500, emeraldCost: 0, requiredAccountLevel: 1, bonusLabel: '+18%' },
+      { level: 4, shardCost: 750, emeraldCost: 0, requiredAccountLevel: 1, bonusLabel: '+24%' },
+      { level: 5, shardCost: 1100, emeraldCost: 0, requiredAccountLevel: 1, bonusLabel: '+30%' },
+    ],
+  },
 ] as const;
 
 const SURVIVAL_TALENT_MAP = new Map<SurvivalTalentId, SurvivalTalentDef>(
@@ -701,6 +733,8 @@ export function createDefaultSurvivalTalents(accountLevel = 1): SurvivalTalentLe
     deep_sleep: 0,
     quick_reflexes: 0,
     smuggler_pocket: accountLevel >= 5 ? 1 : 0,
+    bedMastery: 0,
+    printerOverclock: 0,
   };
 }
 
@@ -736,6 +770,18 @@ export function getTalentDeepSleepMult(talents?: Partial<SurvivalTalentLevels>):
 export function getTalentQuickReflexesCdMult(talents?: Partial<SurvivalTalentLevels>): number {
   const lv = Math.max(0, Math.min(5, Math.floor(talents?.quick_reflexes ?? 0)));
   return Math.max(0.85, 1 - lv * 0.03);
+}
+
+export function getTalentBedMasteryMult(talents?: Partial<SurvivalTalentLevels>): number {
+  const raw = talents?.bedMastery ?? 0;
+  const lv = Number.isFinite(raw) ? Math.max(0, Math.min(5, Math.floor(raw))) : 0;
+  return 1 + lv * 0.06;
+}
+
+export function getTalentPrinterOverclockMult(talents?: Partial<SurvivalTalentLevels>): number {
+  const raw = talents?.printerOverclock ?? 0;
+  const lv = Number.isFinite(raw) ? Math.max(0, Math.min(5, Math.floor(raw))) : 0;
+  return 1 + lv * 0.06;
 }
 
 // ============================================================================

@@ -17,6 +17,17 @@ import { accountStorageService } from '../services/accountStorage';
 const DASH_8_8: number[] = [8, 8];
 const DASH_NONE: number[] = [];
 const TWO_PI = 6.2831853;
+const MAX_MAIN_CANVAS_DIM = 2048;
+
+type Context2DWithLoss = CanvasRenderingContext2D & {
+  isContextLost?: () => boolean;
+};
+
+function is2DContextLost(ctx: CanvasRenderingContext2D | null | undefined): boolean {
+  if (!ctx) return true;
+  const maybe = ctx as Context2DWithLoss;
+  return typeof maybe.isContextLost === 'function' ? maybe.isContextLost() : false;
+}
 
 interface BlackoutLightingStamps {
   readonly visionGlowNight: HTMLCanvasElement;
@@ -233,8 +244,8 @@ const BLD_STYLE: Record<BuildingKind, { tag: string; col: string }> = {
 
 /** Ultra-lightweight 60 FPS Greybox Prototype Renderer (zero images, shadows, caches, or gradients). */
 export class Renderer25D {
-  readonly canvas: HTMLCanvasElement;
-  readonly ctx: CanvasRenderingContext2D;
+  canvas: HTMLCanvasElement;
+  ctx: CanvasRenderingContext2D;
   private readonly engine: GameEngine;
   private readonly nav: GridNav;
 
@@ -245,6 +256,7 @@ export class Renderer25D {
   joy: JoystickState = { active: false, sx: 0, sy: 0, cx: 0, cy: 0 };
   scaleX = 1;
   scaleY = 1;
+  private contextLost = false;
   private readonly frustum: CameraFrustum = { minX: 0, maxX: 0, minY: 0, maxY: 0 };
   private readonly survAngles = new Float32Array(32);
   private readonly survAngleInit = new Uint8Array(32);
@@ -271,21 +283,109 @@ export class Renderer25D {
     this.nav = nav;
   }
 
+  isContextLost(): boolean {
+    return this.contextLost || is2DContextLost(this.ctx);
+  }
+
+  setContextLost(lost: boolean): void {
+    this.contextLost = lost;
+  }
+
+  attachCanvas(canvas: HTMLCanvasElement): boolean {
+    const ctx = canvas.getContext('2d');
+    if (!ctx || is2DContextLost(ctx)) return false;
+    this.canvas = canvas;
+    this.ctx = ctx;
+    this.contextLost = false;
+    this.resetOffscreenCaches();
+    this.resize();
+    return true;
+  }
+
+  disposeLightingStamps(): void {
+    if (this.lightingStamps) {
+      const s = this.lightingStamps;
+      s.visionGlowNight.width = 0;
+      s.visionGlowNight.height = 0;
+      s.visionGlowBlackout.width = 0;
+      s.visionGlowBlackout.height = 0;
+      s.visionCutout.width = 0;
+      s.visionCutout.height = 0;
+      s.roomBulb.width = 0;
+      s.roomBulb.height = 0;
+      s.shrineLight.width = 0;
+      s.shrineLight.height = 0;
+      s.darknessBuffer.width = 0;
+      s.darknessBuffer.height = 0;
+    }
+    this.lightingStamps = null;
+    this.lightingStampsInit = false;
+  }
+
+  resetOffscreenCaches(): void {
+    this.terrainCache.dispose();
+    this.disposeLightingStamps();
+  }
+
+  resetForMatch(): void {
+    this.cam.x = Config.CENTER_X;
+    this.cam.y = Config.CENTER_Y;
+    this.cam.zoom = Config.CAM_ZOOM;
+    this.cam.targetZoom = Config.CAM_ZOOM;
+    this.cam.scoutMode = false;
+    this.cam.eyeDragging = false;
+    this.cam.mapPanning = false;
+    this.cam.panVx = 0;
+    this.cam.panVy = 0;
+    this.joy.active = false;
+    this.lastSiegeHitCount = 0;
+    this.siegeShakeT = 0;
+    this.roomFlickerT = 0;
+    this.roomFlickerCooldown = 0;
+    this.wasMonsterNearPlayerDoor = false;
+    this.resetBedPeek(true);
+    this.resetOffscreenCaches();
+    this.resize();
+  }
+
   resize(): void {
     const parent = this.canvas.parentElement;
     if (!parent) return;
     const rect = parent.getBoundingClientRect();
+    // Ignore transient 0x0 / collapsed layout states (e.g. during mobile tab backgrounding or transition)
+    if (!Number.isFinite(rect.width) || !Number.isFinite(rect.height) || rect.width < 2 || rect.height < 2) {
+      return;
+    }
     const dpr = Math.min(window.devicePixelRatio || 1, Config.MAX_DPR);
-    const w = Math.max(1, Math.round(rect.width * dpr)), h = Math.max(1, Math.round(rect.height * dpr));
+    let w = Math.max(1, Math.round(rect.width * dpr));
+    let h = Math.max(1, Math.round(rect.height * dpr));
+    if (w > MAX_MAIN_CANVAS_DIM || h > MAX_MAIN_CANVAS_DIM) {
+      const capScale = Math.min(MAX_MAIN_CANVAS_DIM / w, MAX_MAIN_CANVAS_DIM / h);
+      w = Math.max(1, Math.round(w * capScale));
+      h = Math.max(1, Math.round(h * capScale));
+    }
     if (this.canvas.width !== w || this.canvas.height !== h) {
       this.canvas.width = w;
       this.canvas.height = h;
     }
-    this.scaleX = this.canvas.width / Config.VIEW_W;
-    this.scaleY = this.canvas.height / Config.VIEW_H;
+    const nextScaleX = this.canvas.width / Config.VIEW_W;
+    const nextScaleY = this.canvas.height / Config.VIEW_H;
+    if (Number.isFinite(nextScaleX) && nextScaleX > 0 && Number.isFinite(nextScaleY) && nextScaleY > 0) {
+      this.scaleX = nextScaleX;
+      this.scaleY = nextScaleY;
+    }
   }
 
   clampCam(): void {
+    if (!Number.isFinite(this.cam.zoom) || this.cam.zoom <= 0) {
+      this.cam.zoom = Config.CAM_ZOOM;
+    }
+    if (!Number.isFinite(this.cam.x)) {
+      this.cam.x = Config.CENTER_X;
+    }
+    if (!Number.isFinite(this.cam.y)) {
+      this.cam.y = Config.CENTER_Y;
+    }
     const hw = Config.VIEW_W / 2 / this.cam.zoom;
     const hh = Config.VIEW_H / 2 / this.cam.zoom;
     const maxY = Math.max(Config.TOTAL_MAX_Y, this.engine.hellZone.bounds.maxY);
@@ -337,8 +437,19 @@ export class Renderer25D {
   }
 
   updateCam(dt: number): void {
+    const safeDt = Number.isFinite(dt) && dt > 0 ? Math.min(dt, Config.MAX_DT) : 0;
+    if (!Number.isFinite(this.cam.zoom) || this.cam.zoom <= 0) {
+      this.cam.zoom = Config.CAM_ZOOM;
+    }
+    if (!Number.isFinite(this.cam.x)) this.cam.x = Config.CENTER_X;
+    if (!Number.isFinite(this.cam.y)) this.cam.y = Config.CENTER_Y;
+    if (!Number.isFinite(this.bedPeekX)) this.bedPeekX = 0;
+    if (!Number.isFinite(this.bedPeekY)) this.bedPeekY = 0;
+    if (!Number.isFinite(this.bedPeekTargetX)) this.bedPeekTargetX = 0;
+    if (!Number.isFinite(this.bedPeekTargetY)) this.bedPeekTargetY = 0;
+
     const desired = Config.CAM_ZOOM;
-    this.cam.zoom += (desired - this.cam.zoom) * (1 - Math.exp(-10 * dt));
+    this.cam.zoom += (desired - this.cam.zoom) * (1 - Math.exp(-10 * safeDt));
     if (Math.abs(desired - this.cam.zoom) < 0.001) this.cam.zoom = desired;
     const pSurvCheck = this.engine.getPlayerSurvivor();
     if (
@@ -350,7 +461,7 @@ export class Renderer25D {
       this.bedPeekTargetX = 0;
       this.bedPeekTargetY = 0;
     }
-    const peekLerp = 1 - Math.exp(-9.5 * dt);
+    const peekLerp = 1 - Math.exp(-9.5 * safeDt);
     this.bedPeekX += (this.bedPeekTargetX - this.bedPeekX) * peekLerp;
     this.bedPeekY += (this.bedPeekTargetY - this.bedPeekY) * peekLerp;
     if (Math.abs(this.bedPeekTargetX - this.bedPeekX) < 0.25) this.bedPeekX = this.bedPeekTargetX;
@@ -362,16 +473,16 @@ export class Renderer25D {
     } else {
       const target = this.engine.getPlayer();
       if (target) {
-        const lerp = 1 - Math.exp(-7.5 * dt);
+        const lerp = 1 - Math.exp(-7.5 * safeDt);
         const goalX = target.x + this.bedPeekX;
         const goalY = target.y + this.bedPeekY;
         this.cam.x += (goalX - this.cam.x) * lerp;
         this.cam.y += (goalY - this.cam.y) * lerp;
       }
     }
-    if (this.siegeShakeT > 0) this.siegeShakeT = Math.max(0, this.siegeShakeT - dt);
-    if (this.roomFlickerT > 0) this.roomFlickerT = Math.max(0, this.roomFlickerT - dt);
-    if (this.roomFlickerCooldown > 0) this.roomFlickerCooldown = Math.max(0, this.roomFlickerCooldown - dt);
+    if (this.siegeShakeT > 0) this.siegeShakeT = Math.max(0, this.siegeShakeT - safeDt);
+    if (this.roomFlickerT > 0) this.roomFlickerT = Math.max(0, this.roomFlickerT - safeDt);
+    if (this.roomFlickerCooldown > 0) this.roomFlickerCooldown = Math.max(0, this.roomFlickerCooldown - safeDt);
 
     const m = this.engine.monster;
     if (m) {
@@ -427,94 +538,122 @@ export class Renderer25D {
   }
   render(): void {
     const ctx = this.ctx;
-    ctx.save();
-    ctx.scale(this.scaleX, this.scaleY);
-    ctx.fillStyle = '#0b0e14';
-    ctx.fillRect(0, 0, Config.VIEW_W, Config.VIEW_H);
-    const siegeAmp = this.siegeShakeT > 0 ? 12 * (this.siegeShakeT / 0.35) : 0;
-    const shkX =
-      (this.engine.shake > 0.2 ? (Math.random() - 0.5) * this.engine.shake : 0) +
-      (siegeAmp > 0 ? (Math.random() - 0.5) * siegeAmp : 0) +
-      this.engine.shakeDirX;
-    const shkY =
-      (this.engine.shake > 0.2 ? (Math.random() - 0.5) * this.engine.shake : 0) +
-      (siegeAmp > 0 ? (Math.random() - 0.5) * siegeAmp : 0) +
-      this.engine.shakeDirY;
-    const hw = Config.VIEW_W / 2 / this.cam.zoom + 88;
-    const hh = Config.VIEW_H / 2 / this.cam.zoom + 88;
-    const f = this.frustum;
-    f.minX = this.cam.x - hw;
-    f.maxX = this.cam.x + hw;
-    f.minY = this.cam.y - hh;
-    f.maxY = this.cam.y + hh;
-    const pSurv = this.engine.getPlayerSurvivor();
+    if (this.isContextLost() || this.canvas.width <= 0 || this.canvas.height <= 0) {
+      return;
+    }
+    if (!Number.isFinite(this.scaleX) || this.scaleX <= 0 || !Number.isFinite(this.scaleY) || this.scaleY <= 0) {
+      this.resize();
+      if (!Number.isFinite(this.scaleX) || this.scaleX <= 0 || !Number.isFinite(this.scaleY) || this.scaleY <= 0) {
+        return;
+      }
+    }
+    this.clampCam();
+
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.globalAlpha = 1;
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.shadowBlur = 0;
+    ctx.shadowColor = 'transparent';
+    ctx.setLineDash(DASH_NONE);
 
     ctx.save();
-    ctx.translate(Config.VIEW_W / 2, Config.VIEW_H / 2);
-    ctx.scale(this.cam.zoom, this.cam.zoom);
-    ctx.translate(-this.cam.x + shkX, -this.cam.y + shkY);
-    this.drawFloorAndWalls(ctx, f);
-    this.engine.hellZone.renderFloor(ctx, f, this.engine.time);
-    this.drawMonsterBloodTrail(ctx, f);
-    if (this.engine.mireAcidPools.length > 0) {
-      drawZone2AcidPools(ctx, this.engine.mireAcidPools, this.engine.time, f);
-    }
-    this.drawMonsterVisionCone(ctx, f);
-    drawSummoningCircleVfx(ctx, this.engine.time, this.engine.mode, this.engine.phase, this.engine.phaseTimer, f);
-    drawRoomOverlays(ctx, this.engine.rooms, this.engine.time, this.engine.mode, this.engine.playerRole, pSurv, this.engine.selectedDrawerTarget, this.engine.previewBuildKind, f);
-    this.drawDoorwayDangerZones(ctx, f);
-    this.drawWoods(ctx, f);
-    this.drawRooms(ctx, f);
-    this.drawSupplyDropAndRuinLoot(ctx, f);
-    drawBlackMarketWorldVfx(
-      ctx,
-      this.engine.activeBloodGrenades,
-      this.engine.activeBearTraps,
-      this.engine.activeFlares,
-      this.engine.activeSoundDecoys,
-      this.engine.zombies,
-      this.engine.monster,
-      this.engine.time,
-      f,
-    );
-    this.drawZombies(ctx, f);
-    if (this.engine.zone2Monsters.length > 0) {
-      drawZone2Monsters(ctx, this.engine.zone2Monsters, this.engine.time, f, (wx, wy) =>
-        this.isEntityInClearVision(wx, wy, pSurv),
-      );
-    }
-    this.engine.hellZone.renderEntities(ctx, f, this.engine.time, this.engine.monster);
-    this.drawCharacters(ctx, f);
-    drawNewWeaponVfx(ctx, this.engine.survivors, this.engine.zombies, this.engine.monster, this.engine.time, f);
-    this.drawEnhancedCombatFX(ctx, f);
-    if (this.engine.bloodBaitOrbs.length > 0 || (this.engine.bloodBait.roomId !== null && this.engine.bloodBait.timer > 0)) {
-      drawBloodBaitVfx(ctx, this.engine.time, this.engine.rooms, this.engine.bloodBaitOrbs, this.engine.bloodBait, f);
-    }
-    ctx.restore();
+    try {
+      ctx.scale(this.scaleX, this.scaleY);
+      ctx.fillStyle = '#0b0e14';
+      ctx.fillRect(0, 0, Config.VIEW_W, Config.VIEW_H);
+      const siegeAmp = this.siegeShakeT > 0 ? 12 * (this.siegeShakeT / 0.35) : 0;
+      const shkX =
+        (this.engine.shake > 0.2 ? (Math.random() - 0.5) * this.engine.shake : 0) +
+        (siegeAmp > 0 ? (Math.random() - 0.5) * siegeAmp : 0) +
+        this.engine.shakeDirX;
+      const shkY =
+        (this.engine.shake > 0.2 ? (Math.random() - 0.5) * this.engine.shake : 0) +
+        (siegeAmp > 0 ? (Math.random() - 0.5) * siegeAmp : 0) +
+        this.engine.shakeDirY;
+      const hw = Config.VIEW_W / 2 / this.cam.zoom + 88;
+      const hh = Config.VIEW_H / 2 / this.cam.zoom + 88;
+      const f = this.frustum;
+      f.minX = this.cam.x - hw;
+      f.maxX = this.cam.x + hw;
+      f.minY = this.cam.y - hh;
+      f.maxY = this.cam.y + hh;
+      const pSurv = this.engine.getPlayerSurvivor();
 
-    drawHorrorScreenOverlays(ctx, this.engine.mode, this.engine.phase, this.engine.phaseTimer, this.engine.time, this.engine.playerRole, this.engine.dangerIntensity, this.engine.doorThreatFlash, this.engine.nightfallAlert, null, null, this.engine.monster, pSurv, Boolean(pSurv && this.engine.inOwnRoom(pSurv)), this.engine.rooms, this.cam);
-    this.drawBlackoutOverlay(ctx, pSurv, shkX, shkY);
-    this.drawDarknessGlowingEyes(ctx, f, pSurv, shkX, shkY);
-    this.drawBloodMoonOverlay(ctx);
-    drawStatusScreenVignettes(ctx, pSurv, this.engine.time);
-    if (this.engine.perfectDodgeFlash > 0.01) {
-      const pf = Math.min(1, this.engine.perfectDodgeFlash);
-      const vw = Config.VIEW_W;
-      const vh = Config.VIEW_H;
-      const rim = 16 + pf * 18;
       ctx.save();
-      ctx.globalAlpha = pf * 0.42;
-      ctx.strokeStyle = this.engine.playerRole === 'monster' ? '#fbbf24' : '#38bdf8';
-      ctx.lineWidth = rim;
-      ctx.strokeRect(0, 0, vw, vh);
-      ctx.globalAlpha = pf * 0.16;
-      ctx.fillStyle = this.engine.playerRole === 'monster' ? '#fef08a' : '#bae6fd';
-      ctx.fillRect(0, 0, vw, vh);
+      try {
+        ctx.translate(Config.VIEW_W / 2, Config.VIEW_H / 2);
+        ctx.scale(this.cam.zoom, this.cam.zoom);
+        ctx.translate(-this.cam.x + shkX, -this.cam.y + shkY);
+        this.drawFloorAndWalls(ctx, f);
+        this.engine.hellZone.renderFloor(ctx, f, this.engine.time);
+        this.drawMonsterBloodTrail(ctx, f);
+        if (this.engine.mireAcidPools.length > 0) {
+          drawZone2AcidPools(ctx, this.engine.mireAcidPools, this.engine.time, f);
+        }
+        this.drawMonsterVisionCone(ctx, f);
+        drawSummoningCircleVfx(ctx, this.engine.time, this.engine.mode, this.engine.phase, this.engine.phaseTimer, f);
+        drawRoomOverlays(ctx, this.engine.rooms, this.engine.time, this.engine.mode, this.engine.playerRole, pSurv, this.engine.selectedDrawerTarget, this.engine.previewBuildKind, f);
+        this.drawDoorwayDangerZones(ctx, f);
+        this.drawWoods(ctx, f);
+        this.drawRooms(ctx, f);
+        this.drawSupplyDropAndRuinLoot(ctx, f);
+        drawBlackMarketWorldVfx(
+          ctx,
+          this.engine.activeBloodGrenades,
+          this.engine.activeBearTraps,
+          this.engine.activeFlares,
+          this.engine.activeSoundDecoys,
+          this.engine.zombies,
+          this.engine.monster,
+          this.engine.time,
+          f,
+        );
+        this.drawZombies(ctx, f);
+        if (this.engine.zone2Monsters.length > 0) {
+          drawZone2Monsters(ctx, this.engine.zone2Monsters, this.engine.time, f, (wx, wy) =>
+            this.isEntityInClearVision(wx, wy, pSurv),
+          );
+        }
+        this.engine.hellZone.renderEntities(ctx, f, this.engine.time, this.engine.monster);
+        this.drawCharacters(ctx, f);
+        drawNewWeaponVfx(ctx, this.engine.survivors, this.engine.zombies, this.engine.monster, this.engine.time, f);
+        this.drawEnhancedCombatFX(ctx, f);
+        if (this.engine.bloodBaitOrbs.length > 0 || (this.engine.bloodBait.roomId !== null && this.engine.bloodBait.timer > 0)) {
+          drawBloodBaitVfx(ctx, this.engine.time, this.engine.rooms, this.engine.bloodBaitOrbs, this.engine.bloodBait, f);
+        }
+      } finally {
+        ctx.restore();
+      }
+
+      ctx.globalAlpha = 1;
+      ctx.globalCompositeOperation = 'source-over';
+      ctx.setLineDash(DASH_NONE);
+
+      drawHorrorScreenOverlays(ctx, this.engine.mode, this.engine.phase, this.engine.phaseTimer, this.engine.time, this.engine.playerRole, this.engine.dangerIntensity, this.engine.doorThreatFlash, this.engine.nightfallAlert, null, null, this.engine.monster, pSurv, Boolean(pSurv && this.engine.inOwnRoom(pSurv)), this.engine.rooms, this.cam);
+      this.drawBlackoutOverlay(ctx, pSurv, shkX, shkY);
+      this.drawDarknessGlowingEyes(ctx, f, pSurv, shkX, shkY);
+      this.drawBloodMoonOverlay(ctx);
+      drawStatusScreenVignettes(ctx, pSurv, this.engine.time);
+      if (this.engine.perfectDodgeFlash > 0.01) {
+        const pf = Math.min(1, this.engine.perfectDodgeFlash);
+        const vw = Config.VIEW_W;
+        const vh = Config.VIEW_H;
+        const rim = 16 + pf * 18;
+        ctx.save();
+        ctx.globalAlpha = pf * 0.42;
+        ctx.strokeStyle = this.engine.playerRole === 'monster' ? '#fbbf24' : '#38bdf8';
+        ctx.lineWidth = rim;
+        ctx.strokeRect(0, 0, vw, vh);
+        ctx.globalAlpha = pf * 0.16;
+        ctx.fillStyle = this.engine.playerRole === 'monster' ? '#fef08a' : '#bae6fd';
+        ctx.fillRect(0, 0, vw, vh);
+        ctx.restore();
+      }
+      drawScreenEdgeSosIndicators(ctx, this.engine.mode, this.engine.time, pSurv, this.engine.rooms, this.cam);
+      if (this.joy.active) drawVirtualJoystick(ctx, this.joy);
+    } finally {
       ctx.restore();
     }
-    drawScreenEdgeSosIndicators(ctx, this.engine.mode, this.engine.time, pSurv, this.engine.rooms, this.cam);
-    if (this.joy.active) drawVirtualJoystick(ctx, this.joy);
-    ctx.restore();
   }
 
   private isDarknessActive(): boolean {
@@ -1765,6 +1904,21 @@ export class Renderer25D {
   }
 
   private getLightingStamps(): BlackoutLightingStamps | null {
+    if (this.lightingStamps) {
+      const s = this.lightingStamps;
+      const valid =
+        s.visionGlowNight.width > 0 &&
+        s.visionGlowBlackout.width > 0 &&
+        s.visionCutout.width > 0 &&
+        s.roomBulb.width > 0 &&
+        s.shrineLight.width > 0 &&
+        s.darknessBuffer.width > 0 &&
+        s.darknessBuffer.height > 0 &&
+        !is2DContextLost(s.darknessCtx);
+      if (!valid) {
+        this.disposeLightingStamps();
+      }
+    }
     if (!this.lightingStampsInit) {
       this.lightingStampsInit = true;
       this.lightingStamps = createBlackoutLightingStamps();
@@ -1795,7 +1949,7 @@ export class Renderer25D {
     if (!vis.active) return;
 
     const stamps = this.getLightingStamps();
-    if (!stamps) return;
+    if (!stamps || is2DContextLost(stamps.darknessCtx)) return;
 
     const px =
       pSurv && pSurv.alive
@@ -1811,121 +1965,133 @@ export class Renderer25D {
     const maxA = Math.min(MAX_SHADOW_OVERLAY_ALPHA, vis.maxAlpha);
 
     ctx.save();
-    // Soft radial personal vision halo illumination around the survivor (pre-baked stamp)
-    if (pSurv && pSurv.alive) {
-      const glowR = effectiveOuterRadius * 1.15;
-      const glowStamp = vis.isBlackout ? stamps.visionGlowBlackout : stamps.visionGlowNight;
-      ctx.drawImage(glowStamp, px - glowR, py - glowR, glowR * 2, glowR * 2);
-    }
+    try {
+      // Soft radial personal vision halo illumination around the survivor (pre-baked stamp)
+      if (pSurv && pSurv.alive) {
+        const glowR = effectiveOuterRadius * 1.15;
+        const glowStamp = vis.isBlackout ? stamps.visionGlowBlackout : stamps.visionGlowNight;
+        ctx.drawImage(glowStamp, px - glowR, py - glowR, glowR * 2, glowR * 2);
+      }
 
-    // Deepened horror darkness overlay: composite reusable offscreen darkness mask + cutout stamp (max 88% alpha)
-    const dCtx = stamps.darknessCtx;
-    const bufScale = stamps.darknessScale;
-    const bw = stamps.darknessBuffer.width;
-    const bh = stamps.darknessBuffer.height;
-    dCtx.globalCompositeOperation = 'source-over';
-    dCtx.globalAlpha = 1;
-    dCtx.fillStyle = '#020409';
-    dCtx.fillRect(0, 0, bw, bh);
+      // Deepened horror darkness overlay: composite reusable offscreen darkness mask + cutout stamp (max 88% alpha)
+      const dCtx = stamps.darknessCtx;
+      const bufScale = stamps.darknessScale;
+      const bw = stamps.darknessBuffer.width;
+      const bh = stamps.darknessBuffer.height;
+      dCtx.setTransform(1, 0, 0, 1, 0, 0);
+      dCtx.globalCompositeOperation = 'source-over';
+      dCtx.globalAlpha = 1;
+      dCtx.fillStyle = '#020409';
+      dCtx.fillRect(0, 0, bw, bh);
 
-    dCtx.globalCompositeOperation = 'destination-out';
-    const cutR = effectiveOuterRadius * 2.0 * bufScale;
-    const bpx = px * bufScale;
-    const bpy = py * bufScale;
-    dCtx.drawImage(stamps.visionCutout, bpx - cutR, bpy - cutR, cutR * 2, cutR * 2);
+      dCtx.globalCompositeOperation = 'destination-out';
+      const cutR = effectiveOuterRadius * 2.0 * bufScale;
+      const bpx = px * bufScale;
+      const bpy = py * bufScale;
+      dCtx.drawImage(stamps.visionCutout, bpx - cutR, bpy - cutR, cutR * 2, cutR * 2);
 
-    // Cut active Black Market Flares cleanly out of the darkness mask (pre-baked stamp)
-    for (let fi = 0; fi < this.engine.activeFlares.length; fi++) {
-      const fl = this.engine.activeFlares[fi];
-      const fx = ((fl.x - this.cam.x + shkX) * this.cam.zoom + Config.VIEW_W / 2) * bufScale;
-      const fy = ((fl.y - this.cam.y + shkY) * this.cam.zoom + Config.VIEW_H / 2) * bufScale;
-      const fr = fl.radius * 1.85 * this.cam.zoom * bufScale;
-      dCtx.drawImage(stamps.visionCutout, fx - fr, fy - fr, fr * 2, fr * 2);
-    }
-    dCtx.globalCompositeOperation = 'source-over';
+      // Cut active Black Market Flares cleanly out of the darkness mask (pre-baked stamp)
+      for (let fi = 0; fi < this.engine.activeFlares.length; fi++) {
+        const fl = this.engine.activeFlares[fi];
+        const fx = ((fl.x - this.cam.x + shkX) * this.cam.zoom + Config.VIEW_W / 2) * bufScale;
+        const fy = ((fl.y - this.cam.y + shkY) * this.cam.zoom + Config.VIEW_H / 2) * bufScale;
+        const fr = fl.radius * 1.85 * this.cam.zoom * bufScale;
+        dCtx.drawImage(stamps.visionCutout, fx - fr, fy - fr, fr * 2, fr * 2);
+      }
+      dCtx.globalCompositeOperation = 'source-over';
 
-    ctx.globalAlpha = maxA;
-    ctx.drawImage(stamps.darknessBuffer, 0, 0, Config.VIEW_W, Config.VIEW_H);
-    ctx.globalAlpha = 1;
+      ctx.globalAlpha = maxA;
+      ctx.drawImage(stamps.darknessBuffer, 0, 0, Config.VIEW_W, Config.VIEW_H);
+      ctx.globalAlpha = 1;
 
-    // Subtle interior room lighting & brief electrical flicker when Monster approaches the door
-    if (pSurv && pSurv.alive && pSurv.roomId !== null && this.engine.inOwnRoom(pSurv)) {
-      const rm = this.engine.rooms[pSurv.roomId];
-      if (rm && rm.powerCutT <= 0) {
-        const rx = (rm.x + 6 - this.cam.x + shkX) * this.cam.zoom + Config.VIEW_W / 2;
-        const ry = (rm.y + 6 - this.cam.y + shkY) * this.cam.zoom + Config.VIEW_H / 2;
-        const rw = (rm.w - 12) * this.cam.zoom;
-        const rh = (rm.h - 12) * this.cam.zoom;
-        const flickerDim = computeRoomFlickerDimFactor(this.roomFlickerT);
+      // Subtle interior room lighting & brief electrical flicker when Monster approaches the door
+      if (pSurv && pSurv.alive && pSurv.roomId !== null && this.engine.inOwnRoom(pSurv)) {
+        const rm = this.engine.rooms[pSurv.roomId];
+        if (rm && rm.powerCutT <= 0) {
+          const rx = (rm.x + 6 - this.cam.x + shkX) * this.cam.zoom + Config.VIEW_W / 2;
+          const ry = (rm.y + 6 - this.cam.y + shkY) * this.cam.zoom + Config.VIEW_H / 2;
+          const rw = (rm.w - 12) * this.cam.zoom;
+          const rh = (rm.h - 12) * this.cam.zoom;
+          const flickerDim = computeRoomFlickerDimFactor(this.roomFlickerT);
 
-        ctx.save();
-        ctx.beginPath();
-        ctx.rect(rx, ry, rw, rh);
-        ctx.clip();
-
-        if (flickerDim < 0.85) {
-          const bulbGain = 1 - flickerDim;
-          const rcx = (rm.x + rm.w * 0.5 - this.cam.x + shkX) * this.cam.zoom + Config.VIEW_W / 2;
-          const rcy = (rm.y + rm.h * 0.5 - this.cam.y + shkY) * this.cam.zoom + Config.VIEW_H / 2;
-          const bulbR = Math.max(rw, rh) * 0.72;
           ctx.save();
-          ctx.globalCompositeOperation = 'lighter';
-          ctx.globalAlpha = bulbGain;
-          ctx.drawImage(stamps.roomBulb, rcx - bulbR, rcy - bulbR, bulbR * 2, bulbR * 2);
+          try {
+            ctx.beginPath();
+            ctx.rect(rx, ry, rw, rh);
+            ctx.clip();
+
+            if (flickerDim < 0.85) {
+              const bulbGain = 1 - flickerDim;
+              const rcx = (rm.x + rm.w * 0.5 - this.cam.x + shkX) * this.cam.zoom + Config.VIEW_W / 2;
+              const rcy = (rm.y + rm.h * 0.5 - this.cam.y + shkY) * this.cam.zoom + Config.VIEW_H / 2;
+              const bulbR = Math.max(rw, rh) * 0.72;
+              ctx.save();
+              ctx.globalCompositeOperation = 'lighter';
+              ctx.globalAlpha = bulbGain;
+              ctx.drawImage(stamps.roomBulb, rcx - bulbR, rcy - bulbR, bulbR * 2, bulbR * 2);
+              ctx.restore();
+            }
+
+            if (flickerDim > 0.04) {
+              ctx.globalAlpha = 0.62 * flickerDim;
+              ctx.fillStyle = '#020409';
+              ctx.fillRect(rx, ry, rw, rh);
+              ctx.globalAlpha = 1;
+            }
+          } finally {
+            ctx.restore();
+          }
+        }
+      }
+
+      // Warm sanctuary illumination pools around lit Forest Warding Shrines cutting softly through night shadows
+      let shrinePassActive = false;
+      try {
+        for (let i = 0; i < this.engine.forestShrines.length; i++) {
+          const sh = this.engine.forestShrines[i];
+          if (sh.litT <= 0) continue;
+          const sx = (sh.x - this.cam.x + shkX) * this.cam.zoom + Config.VIEW_W / 2;
+          const sy = (sh.y - this.cam.y + shkY) * this.cam.zoom + Config.VIEW_H / 2;
+          const sr = SHRINE_LIGHT_RADIUS * this.cam.zoom;
+          if (sx + sr < 0 || sx - sr > Config.VIEW_W || sy + sr < 0 || sy - sr > Config.VIEW_H) continue;
+          if (!shrinePassActive) {
+            ctx.save();
+            ctx.globalCompositeOperation = 'lighter';
+            shrinePassActive = true;
+          }
+          ctx.drawImage(stamps.shrineLight, sx - sr, sy - sr, sr * 2, sr * 2);
+        }
+        for (let i = 0; i < this.engine.activeFlares.length; i++) {
+          const fl = this.engine.activeFlares[i];
+          const fx = (fl.x - this.cam.x + shkX) * this.cam.zoom + Config.VIEW_W / 2;
+          const fy = (fl.y - this.cam.y + shkY) * this.cam.zoom + Config.VIEW_H / 2;
+          const fr = fl.radius * this.cam.zoom;
+          if (fx + fr < 0 || fx - fr > Config.VIEW_W || fy + fr < 0 || fy - fr > Config.VIEW_H) continue;
+          if (!shrinePassActive) {
+            ctx.save();
+            ctx.globalCompositeOperation = 'lighter';
+            shrinePassActive = true;
+          }
+          ctx.drawImage(stamps.shrineLight, fx - fr, fy - fr, fr * 2, fr * 2);
+        }
+      } finally {
+        if (shrinePassActive) {
           ctx.restore();
         }
+      }
 
-        if (flickerDim > 0.04) {
-          ctx.globalAlpha = 0.62 * flickerDim;
-          ctx.fillStyle = '#020409';
-          ctx.fillRect(rx, ry, rw, rh);
-          ctx.globalAlpha = 1;
-        }
-        ctx.restore();
+      if (vis.isBlackout && pSurv && pSurv.alive) {
+        ctx.strokeStyle = vis.rimColor;
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.arc(px, py, vis.outerRadius, 0, TWO_PI);
+        ctx.stroke();
       }
-    }
-
-    // Warm sanctuary illumination pools around lit Forest Warding Shrines cutting softly through night shadows
-    let shrinePassActive = false;
-    for (let i = 0; i < this.engine.forestShrines.length; i++) {
-      const sh = this.engine.forestShrines[i];
-      if (sh.litT <= 0) continue;
-      const sx = (sh.x - this.cam.x + shkX) * this.cam.zoom + Config.VIEW_W / 2;
-      const sy = (sh.y - this.cam.y + shkY) * this.cam.zoom + Config.VIEW_H / 2;
-      const sr = SHRINE_LIGHT_RADIUS * this.cam.zoom;
-      if (sx + sr < 0 || sx - sr > Config.VIEW_W || sy + sr < 0 || sy - sr > Config.VIEW_H) continue;
-      if (!shrinePassActive) {
-        ctx.save();
-        ctx.globalCompositeOperation = 'lighter';
-        shrinePassActive = true;
-      }
-      ctx.drawImage(stamps.shrineLight, sx - sr, sy - sr, sr * 2, sr * 2);
-    }
-    for (let i = 0; i < this.engine.activeFlares.length; i++) {
-      const fl = this.engine.activeFlares[i];
-      const fx = (fl.x - this.cam.x + shkX) * this.cam.zoom + Config.VIEW_W / 2;
-      const fy = (fl.y - this.cam.y + shkY) * this.cam.zoom + Config.VIEW_H / 2;
-      const fr = fl.radius * this.cam.zoom;
-      if (fx + fr < 0 || fx - fr > Config.VIEW_W || fy + fr < 0 || fy - fr > Config.VIEW_H) continue;
-      if (!shrinePassActive) {
-        ctx.save();
-        ctx.globalCompositeOperation = 'lighter';
-        shrinePassActive = true;
-      }
-      ctx.drawImage(stamps.shrineLight, fx - fr, fy - fr, fr * 2, fr * 2);
-    }
-    if (shrinePassActive) {
+    } catch {
+      this.disposeLightingStamps();
+    } finally {
       ctx.restore();
     }
-
-    if (vis.isBlackout && pSurv && pSurv.alive) {
-      ctx.strokeStyle = vis.rimColor;
-      ctx.lineWidth = 1.5;
-      ctx.beginPath();
-      ctx.arc(px, py, vis.outerRadius, 0, TWO_PI);
-      ctx.stroke();
-    }
-    ctx.restore();
   }
 
   /**

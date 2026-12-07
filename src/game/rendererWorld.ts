@@ -2,13 +2,28 @@ import { Config } from './config';
 import { isRectInFrustum, type CameraFrustum } from './rendererVfx';
 import { FOREST_ZONE_1_MAX_DEPTH, FOREST_ZONE_2_MAX_DEPTH } from './woodsSystem';
 import {
+  EAST_WING_UNLOCK_LEVEL,
+  FOREST_CORNER_PASSAGES,
+  HELL_ZONE_UNLOCK_LEVEL,
   MINI_BOSS_MIN_ACCOUNT_LEVEL,
+  ROOM_BACK_DOORS,
+  WEST_WING_UNLOCK_LEVEL,
   ZONE2_INNER_DEPTH,
   ZONE2_MIN_ACCOUNT_LEVEL,
 } from './worldGeometry';
 import type { FloorStyle, Room } from './types';
 
-const MAX_TERRAIN_CACHE_DIM = 4096;
+const MAX_TERRAIN_CACHE_DIM = 2048;
+
+type Context2DWithLoss = CanvasRenderingContext2D & {
+  isContextLost?: () => boolean;
+};
+
+function isOffscreenContextLost(ctx: CanvasRenderingContext2D | null): boolean {
+  if (!ctx) return true;
+  const maybe = ctx as Context2DWithLoss;
+  return typeof maybe.isContextLost === 'function' ? maybe.isContextLost() : false;
+}
 const DASH_8_8: number[] = [8, 8];
 const DASH_6_6: number[] = [6, 6];
 const DASH_12_6: number[] = [12, 6];
@@ -641,7 +656,7 @@ function drawStaticGates(
       ctx.fillStyle = '#fbbf24';
       ctx.font = 'bold 10px monospace';
       ctx.textAlign = 'center';
-      ctx.fillText('🔒 LV.6', 30, Config.WEST_GATE_Y + 4);
+      ctx.fillText(`🔒 LV.${WEST_WING_UNLOCK_LEVEL}`, 30, Config.WEST_GATE_Y + 4);
     }
   }
 
@@ -682,7 +697,7 @@ function drawStaticGates(
       ctx.fillStyle = '#fbbf24';
       ctx.font = 'bold 10px monospace';
       ctx.textAlign = 'center';
-      ctx.fillText('🔒 LV.10', Config.WORLD_W - 32, Config.EAST_GATE_Y + 4);
+      ctx.fillText(`🔒 LV.${EAST_WING_UNLOCK_LEVEL}`, Config.WORLD_W - 32, Config.EAST_GATE_Y + 4);
     }
   }
 
@@ -714,7 +729,198 @@ function drawStaticGates(
     ctx.fillStyle = '#fbbf24';
     ctx.font = 'bold 11px monospace';
     ctx.textAlign = 'center';
-    ctx.fillText('🔒 LV.10', hb.gateX, hb.gateY - 14);
+    ctx.fillText(`🔒 LV.${HELL_ZONE_UNLOCK_LEVEL}`, hb.gateX, hb.gateY - 14);
+  }
+  ctx.restore();
+}
+
+function drawForestCornerPassages(
+  ctx: CanvasRenderingContext2D,
+  f: CameraFrustum,
+  westUnlocked: boolean,
+  eastUnlocked: boolean,
+  tier: MapVisualTier,
+): void {
+  ctx.save();
+  for (let i = 0; i < FOREST_CORNER_PASSAGES.length; i++) {
+    const cp = FOREST_CORNER_PASSAGES[i];
+    const isWest = cp.wing === 'west';
+    const unlocked = isWest ? westUnlocked : eastUnlocked;
+    const seamMinX = isWest ? Config.WOODS_MIN_X : Config.WORLD_W;
+    const seamMaxX = isWest ? 0 : Config.WOODS_MAX_X;
+    const seamW = seamMaxX - seamMinX;
+
+    if (!isRectInFrustum(seamMinX - 16, -96, seamW + 32, 192, f)) continue;
+
+    if (unlocked) {
+      // Seamless flagstone trail & flanking stone cairns bridging North <-> West / East
+      const trailW = 78;
+      const trailX = cp.x - trailW * 0.5;
+      ctx.fillStyle =
+        tier === 2
+          ? 'rgba(244, 63, 94, 0.13)'
+          : isWest
+            ? 'rgba(251, 191, 36, 0.11)'
+            : 'rgba(45, 212, 191, 0.11)';
+      ctx.fillRect(trailX, -86, trailW, 172);
+
+      // Stepping flagstones across the y = 0 corner threshold
+      ctx.fillStyle = 'rgba(148, 163, 184, 0.16)';
+      for (let sy = -64; sy <= 64; sy += 26) {
+        const offset = (Math.abs(sy) % 52 === 12 ? -7 : 7);
+        ctx.fillRect(cp.x - 16 + offset, sy - 6, 32, 12);
+      }
+
+      // Flanking stone guide cairns
+      const cairnCol = tier === 2 ? '#fb7185' : isWest ? '#fbbf24' : '#5eead4';
+      const cairnXs = [trailX - 8, trailX + trailW + 8];
+      for (let ci = 0; ci < cairnXs.length; ci++) {
+        ctx.fillStyle = '#1e293b';
+        ctx.beginPath();
+        ctx.arc(cairnXs[ci], 0, 7, 0, TWO_PI);
+        ctx.fill();
+        ctx.strokeStyle = cairnCol;
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+      }
+
+      ctx.strokeStyle = tier === 2 ? 'rgba(251, 113, 133, 0.32)' : isWest ? 'rgba(251, 191, 36, 0.30)' : 'rgba(94, 234, 212, 0.30)';
+      ctx.lineWidth = 1.4;
+      ctx.setLineDash(DASH_6_6);
+      ctx.beginPath();
+      ctx.moveTo(trailX, 0);
+      ctx.lineTo(trailX + trailW, 0);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      ctx.fillStyle = cairnCol;
+      ctx.font = 'bold 9px monospace';
+      ctx.textAlign = 'center';
+      ctx.fillText(cp.label, cp.x, -10);
+    } else {
+      // Strictly sealed locked wing corner barrier along y = 0
+      const unlockLv = isWest ? WEST_WING_UNLOCK_LEVEL : EAST_WING_UNLOCK_LEVEL;
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.84)';
+      ctx.fillRect(seamMinX, -12, seamW, 24);
+
+      ctx.strokeStyle = 'rgba(100, 116, 139, 0.45)';
+      ctx.lineWidth = 2;
+      for (let bx = seamMinX + 18; bx < seamMaxX - 10; bx += 28) {
+        ctx.beginPath();
+        ctx.moveTo(bx - 6, -10);
+        ctx.lineTo(bx + 6, 10);
+        ctx.stroke();
+      }
+
+      ctx.strokeStyle = '#ef4444';
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      ctx.moveTo(seamMinX, 0);
+      ctx.lineTo(seamMaxX, 0);
+      ctx.stroke();
+
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.94)';
+      ctx.fillRect(cp.x - 44, -11, 88, 22);
+      ctx.strokeStyle = '#f59e0b';
+      ctx.lineWidth = 1.5;
+      ctx.strokeRect(cp.x - 44, -11, 88, 22);
+      ctx.fillStyle = '#fbbf24';
+      ctx.font = 'bold 10px monospace';
+      ctx.textAlign = 'center';
+      ctx.fillText(`🔒 ${isWest ? 'W' : 'E'} · LV.${unlockLv}`, cp.x, 4);
+    }
+  }
+  ctx.restore();
+}
+
+function drawRoomBackDoors(
+  ctx: CanvasRenderingContext2D,
+  f: CameraFrustum,
+  westUnlocked: boolean,
+  eastUnlocked: boolean,
+  tier: MapVisualTier,
+): void {
+  const T = Config.TILE;
+  ctx.save();
+  for (let i = 0; i < ROOM_BACK_DOORS.length; i++) {
+    const bd = ROOM_BACK_DOORS[i];
+    const isWest = bd.wing === 'west';
+    const unlocked = isWest ? westUnlocked : eastUnlocked;
+    const wx = bd.wallCol * T;
+    const wy = bd.rows[0] * T;
+    const ww = T;
+    const wh = T * 2;
+
+    if (!isRectInFrustum(wx - 36, wy - 16, ww + 72, wh + 32, f)) continue;
+
+    if (unlocked) {
+      // Subtle forest-side stepping apron so roaming survivors spot their hatch immediately
+      const apronX = isWest ? wx - 28 : wx + ww;
+      ctx.fillStyle = tier === 2 ? 'rgba(45, 212, 191, 0.16)' : 'rgba(52, 211, 153, 0.15)';
+      ctx.fillRect(apronX, wy + 8, 28, wh - 16);
+
+      // Recessed dark survivor-hatch portal frame over the outer wall segment
+      ctx.fillStyle = '#09151d';
+      ctx.fillRect(wx + 2, wy + 2, ww - 4, wh - 4);
+
+      // Soft emerald/cyan outer glow halo
+      ctx.strokeStyle = 'rgba(34, 211, 238, 0.30)';
+      ctx.lineWidth = 5;
+      ctx.strokeRect(wx + 3, wy + 3, ww - 6, wh - 6);
+
+      // Crisp inner steel threshold rails + glowing emerald/cyan portal trim
+      ctx.strokeStyle = '#2dd4bf';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(wx + 3, wy + 3, ww - 6, wh - 6);
+
+      // Interior hatch ribs to distinguish from standard wooden front doors
+      ctx.strokeStyle = 'rgba(52, 211, 153, 0.42)';
+      ctx.lineWidth = 1.4;
+      for (let hy = wy + 16; hy <= wy + wh - 16; hy += 16) {
+        ctx.beginPath();
+        ctx.moveTo(wx + 7, hy);
+        ctx.lineTo(wx + ww - 7, hy);
+        ctx.stroke();
+      }
+
+      // Centered survivor-hatch pass-through glyph + subtle forest-facing chevron
+      ctx.fillStyle = '#67e8f9';
+      ctx.font = 'bold 12px monospace';
+      ctx.textAlign = 'center';
+      ctx.fillText('⇄', bd.x, bd.y + 4);
+
+      ctx.fillStyle = '#34d399';
+      ctx.font = 'bold 9px monospace';
+      ctx.fillText(isWest ? '◀' : '▶', isWest ? wx - 11 : wx + ww + 11, bd.y + 3);
+    } else {
+      // Locked Survivor Back Door bulkhead with clear level indicator
+      const unlockLv = isWest ? WEST_WING_UNLOCK_LEVEL : EAST_WING_UNLOCK_LEVEL;
+      ctx.fillStyle = '#1e293b';
+      ctx.fillRect(wx + 2, wy + 2, ww - 4, wh - 4);
+
+      ctx.strokeStyle = 'rgba(100, 116, 139, 0.45)';
+      ctx.lineWidth = 1.5;
+      for (let hy = wy + 12; hy <= wy + wh - 12; hy += 14) {
+        ctx.beginPath();
+        ctx.moveTo(wx + 6, hy);
+        ctx.lineTo(wx + ww - 6, hy);
+        ctx.stroke();
+      }
+
+      ctx.strokeStyle = '#b45309';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(wx + 3, wy + 3, ww - 6, wh - 6);
+
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.94)';
+      ctx.fillRect(wx + 3, bd.y - 10, ww - 6, 20);
+      ctx.strokeStyle = '#f59e0b';
+      ctx.lineWidth = 1.2;
+      ctx.strokeRect(wx + 3, bd.y - 10, ww - 6, 20);
+      ctx.fillStyle = '#fbbf24';
+      ctx.font = 'bold 8px monospace';
+      ctx.textAlign = 'center';
+      ctx.fillText(`🔒L${unlockLv}`, bd.x, bd.y + 3);
+    }
   }
   ctx.restore();
 }
@@ -726,15 +932,17 @@ export function drawStaticWorldTerrainDirect(
 ): void {
   const tier = getMapVisualTier(input.matchAccountLevel);
   const zone2Unlocked = input.matchAccountLevel >= ZONE2_MIN_ACCOUNT_LEVEL;
+  const westUnlocked = input.matchAccountLevel >= WEST_WING_UNLOCK_LEVEL;
+  const eastUnlocked = input.matchAccountLevel >= EAST_WING_UNLOCK_LEVEL;
+  const hellUnlocked = input.matchAccountLevel >= HELL_ZONE_UNLOCK_LEVEL;
+
   drawNorthForestWing(ctx, f, tier, zone2Unlocked);
   drawWestForestWing(ctx, f, tier, zone2Unlocked);
   drawEastForestWing(ctx, f, tier, zone2Unlocked);
+  drawForestCornerPassages(ctx, f, westUnlocked, eastUnlocked, tier);
   drawSouthernForestCliffs(ctx, f, tier);
   drawMansionInteriorAndWalls(ctx, f, input.rooms, input.navMap, tier);
-
-  const westUnlocked = input.matchAccountLevel >= 6;
-  const eastUnlocked = input.matchAccountLevel >= 10;
-  const hellUnlocked = input.matchAccountLevel >= 10;
+  drawRoomBackDoors(ctx, f, westUnlocked, eastUnlocked, tier);
   drawStaticGates(ctx, f, westUnlocked, eastUnlocked, hellUnlocked, input.hellGate, tier);
 }
 
@@ -772,6 +980,17 @@ export class WorldTerrainCache {
     this.valid = false;
   }
 
+  dispose(): void {
+    this.valid = false;
+    if (this.canvas) {
+      this.canvas.width = 0;
+      this.canvas.height = 0;
+    }
+    this.canvas = null;
+    this.ctx = null;
+    this.navMapRef = null;
+  }
+
   private ensureCache(input: WorldTerrainRenderInput): boolean {
     if (typeof document === 'undefined') return false;
 
@@ -781,9 +1000,9 @@ export class WorldTerrainCache {
     const maxY = Math.max(Config.WORLD_H, Config.WOODS_FLANK_MAX_Y + 24, input.hellGate.gateY + 4);
     const worldW = Math.max(1, maxX - originX);
     const worldH = Math.max(1, maxY - originY);
-    const westUnlocked = input.matchAccountLevel >= 6;
-    const eastUnlocked = input.matchAccountLevel >= 10;
-    const hellUnlocked = input.matchAccountLevel >= 10;
+    const westUnlocked = input.matchAccountLevel >= WEST_WING_UNLOCK_LEVEL;
+    const eastUnlocked = input.matchAccountLevel >= EAST_WING_UNLOCK_LEVEL;
+    const hellUnlocked = input.matchAccountLevel >= HELL_ZONE_UNLOCK_LEVEL;
     const zone2Unlocked = input.matchAccountLevel >= ZONE2_MIN_ACCOUNT_LEVEL;
     const visualTier = getMapVisualTier(input.matchAccountLevel);
     const roomHash = computeRoomLayoutHash(input.rooms);
@@ -792,6 +1011,9 @@ export class WorldTerrainCache {
       this.valid &&
       this.canvas !== null &&
       this.ctx !== null &&
+      this.canvas.width > 0 &&
+      this.canvas.height > 0 &&
+      !isOffscreenContextLost(this.ctx) &&
       this.originX === originX &&
       this.originY === originY &&
       this.worldW === worldW &&
@@ -817,12 +1039,16 @@ export class WorldTerrainCache {
     const pixelW = Math.max(1, Math.min(MAX_TERRAIN_CACHE_DIM, Math.ceil(worldW * cacheScale)));
     const pixelH = Math.max(1, Math.min(MAX_TERRAIN_CACHE_DIM, Math.ceil(worldH * cacheScale)));
 
+    if (this.ctx && isOffscreenContextLost(this.ctx)) {
+      this.dispose();
+    }
+
     if (!this.canvas) {
       this.canvas = document.createElement('canvas');
       this.ctx = this.canvas.getContext('2d');
     }
-    if (!this.canvas || !this.ctx) {
-      this.valid = false;
+    if (!this.canvas || !this.ctx || isOffscreenContextLost(this.ctx)) {
+      this.dispose();
       return false;
     }
 
@@ -830,22 +1056,36 @@ export class WorldTerrainCache {
       this.canvas.width = pixelW;
       this.canvas.height = pixelH;
     }
+    if (this.canvas.width <= 0 || this.canvas.height <= 0 || isOffscreenContextLost(this.ctx)) {
+      this.dispose();
+      return false;
+    }
 
     const offCtx = this.ctx;
     offCtx.setTransform(1, 0, 0, 1, 0, 0);
+    offCtx.globalAlpha = 1;
+    offCtx.globalCompositeOperation = 'source-over';
     offCtx.clearRect(0, 0, pixelW, pixelH);
     offCtx.save();
-    offCtx.scale(cacheScale, cacheScale);
-    offCtx.translate(-originX, -originY);
+    try {
+      offCtx.scale(cacheScale, cacheScale);
+      offCtx.translate(-originX, -originY);
 
-    const fullFrustum: CameraFrustum = {
-      minX: originX - 32,
-      maxX: originX + worldW + 32,
-      minY: originY - 32,
-      maxY: originY + worldH + 32,
-    };
-    drawStaticWorldTerrainDirect(offCtx, fullFrustum, input);
-    offCtx.restore();
+      const fullFrustum: CameraFrustum = {
+        minX: originX - 32,
+        maxX: originX + worldW + 32,
+        minY: originY - 32,
+        maxY: originY + worldH + 32,
+      };
+      drawStaticWorldTerrainDirect(offCtx, fullFrustum, input);
+    } finally {
+      offCtx.restore();
+    }
+
+    if (isOffscreenContextLost(offCtx)) {
+      this.dispose();
+      return false;
+    }
 
     this.originX = originX;
     this.originY = originY;
@@ -873,14 +1113,26 @@ export class WorldTerrainCache {
     f: CameraFrustum,
     input: WorldTerrainRenderInput,
   ): void {
-    if (this.ensureCache(input) && this.canvas) {
+    if (
+      this.ensureCache(input) &&
+      this.canvas &&
+      this.canvas.width > 0 &&
+      this.canvas.height > 0 &&
+      !isOffscreenContextLost(this.ctx)
+    ) {
       if (isRectInFrustum(this.originX, this.originY, this.worldW, this.worldH, f)) {
-        ctx.drawImage(this.canvas, this.originX, this.originY, this.worldW, this.worldH);
+        try {
+          ctx.drawImage(this.canvas, this.originX, this.originY, this.worldW, this.worldH);
+          return;
+        } catch {
+          this.dispose();
+        }
+      } else {
+        return;
       }
-      return;
     }
 
-    // Headless/non-DOM fallback
+    // Headless/non-DOM or GPU-evicted fallback
     drawStaticWorldTerrainDirect(ctx, f, input);
   }
 }
