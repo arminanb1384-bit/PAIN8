@@ -12,6 +12,7 @@ import {
   MENU_BLACK_MARKET_CONVERSIONS,
   MILESTONE_AUTO_CONTRACT_GRANTS,
   NIGHTMARE_COSMETIC_MILESTONES,
+  PASSIVE_GEAR_MAX_LEVEL,
   PERMANENT_WEAPON_CATALOG,
   PERMANENT_WEAPON_MAX_LEVEL,
   ROOM_UPGRADE_MAX_LEVEL,
@@ -25,6 +26,8 @@ import {
   calculateSoulShardsReward,
   createDefaultContrabandStash,
   createDefaultDailyMissionsState,
+  createDefaultPassiveGearEquipped,
+  createDefaultPassiveGearLevels,
   createDefaultSurvivalTalents,
   extractMatchRiskStats,
   getAccountXpForNextLevel,
@@ -39,6 +42,7 @@ import {
   getNightmareCosmeticById,
   getNightmareProgress,
   getNightmareXpForNextLevel,
+  getPassiveGearById,
   getPermanentWeaponById,
   getPermanentWeaponUpgradeCost,
   getRoomUpgradeItemById,
@@ -77,6 +81,9 @@ import {
   type MatchRiskStats,
   type NightmareCosmeticDef,
   type NightmareLevelProgress,
+  type PassiveGearEquippedState,
+  type PassiveGearId,
+  type PassiveGearLevels,
   type RoomUpgradeItemId,
   type RoomUpgradeLevels,
   type SoulShardIapPackDef,
@@ -152,6 +159,8 @@ export interface MatchLaunchLoadout {
   carryInEmeralds: number;
   contraband: ContrabandId | null;
   talents: SurvivalTalentLevels;
+  passiveGearLevels?: PassiveGearLevels;
+  passiveGearEquipped?: PassiveGearEquippedState;
 }
 
 export interface PlayerProfile {
@@ -173,6 +182,8 @@ export interface PlayerProfile {
   roomUpgrades: RoomUpgradeLevels;
   unlockedGearIds: BlackMarketGearId[];
   equippedGear: EquippedBlackMarketGear;
+  passiveGearLevels: PassiveGearLevels;
+  passiveGearEquipped: PassiveGearEquippedState;
   unlockedWeapons: WeaponId[];
   weaponLevels: Partial<Record<WeaponId, number>>;
   secondWeaponSlotUnlocked: boolean;
@@ -433,6 +444,8 @@ export function createDefaultProfile(now: number = Date.now()): PlayerProfile {
       weapon: null,
       wearable: null,
     },
+    passiveGearLevels: createDefaultPassiveGearLevels(),
+    passiveGearEquipped: createDefaultPassiveGearEquipped(),
     unlockedWeapons: ['pistol'],
     weaponLevels: { pistol: 1 },
     secondWeaponSlotUnlocked: false,
@@ -720,6 +733,55 @@ export function validateAndNormalizeProfile(raw: unknown): PlayerProfile | null 
     wearable: validateGearSlot(rawEquippedGear.wearable, 'wearable'),
   };
 
+  // Upgradable Passive Gear (Armored Vest & Swift Boots) + safe legacy migration
+  const hasLegacyArmoredVest =
+    unlockedGearIds.includes('armored_vest') || equippedGear.wearable === 'armored_vest';
+  const hasLegacySwiftBoots =
+    unlockedGearIds.includes('speed_boots') || equippedGear.wearable === 'speed_boots';
+
+  const rawPassiveLevels = (obj.passiveGearLevels && typeof obj.passiveGearLevels === 'object'
+    ? obj.passiveGearLevels
+    : {}) as Record<string, unknown>;
+  const rawPassiveEquipped = (obj.passiveGearEquipped && typeof obj.passiveGearEquipped === 'object'
+    ? obj.passiveGearEquipped
+    : {}) as Record<string, unknown>;
+
+  const parsePassiveGearLv = (rawVal: unknown, legacyOwned: boolean): number => {
+    if (typeof rawVal === 'number' && Number.isFinite(rawVal)) {
+      return Math.max(0, Math.min(PASSIVE_GEAR_MAX_LEVEL, Math.floor(rawVal)));
+    }
+    return legacyOwned ? 1 : 0;
+  };
+
+  const armoredVestLv = parsePassiveGearLv(rawPassiveLevels.armored_vest, hasLegacyArmoredVest);
+  const swiftBootsLv = parsePassiveGearLv(
+    rawPassiveLevels.swift_boots ?? rawPassiveLevels.speed_boots,
+    hasLegacySwiftBoots,
+  );
+  const passiveGearLevels: PassiveGearLevels = {
+    armored_vest: armoredVestLv,
+    swift_boots: swiftBootsLv,
+  };
+
+  const parsePassiveGearEq = (rawEqVal: unknown, lv: number, legacyOwned: boolean): boolean => {
+    if (lv <= 0) return false;
+    if (typeof rawEqVal === 'boolean') return rawEqVal;
+    return legacyOwned || lv > 0;
+  };
+
+  const passiveGearEquipped: PassiveGearEquippedState = {
+    armored_vest: parsePassiveGearEq(
+      rawPassiveEquipped.armored_vest,
+      armoredVestLv,
+      hasLegacyArmoredVest,
+    ),
+    swift_boots: parsePassiveGearEq(
+      rawPassiveEquipped.swift_boots ?? rawPassiveEquipped.speed_boots,
+      swiftBootsLv,
+      hasLegacySwiftBoots,
+    ),
+  };
+
   // Permanent Weapons, 2nd Slot & Weapon Levels
   const rawUnlockedWeapons = sanitizeStringArray(obj.unlockedWeapons).filter(
     (id): id is WeaponId => getPermanentWeaponById(id) !== null,
@@ -917,6 +979,8 @@ export function validateAndNormalizeProfile(raw: unknown): PlayerProfile | null 
     roomUpgrades,
     unlockedGearIds,
     equippedGear,
+    passiveGearLevels,
+    passiveGearEquipped,
     unlockedWeapons,
     weaponLevels,
     secondWeaponSlotUnlocked,
@@ -1295,6 +1359,66 @@ export class AccountStorageService {
     return { ok: true, profile: updated, newLevel: nextTier.level };
   }
 
+  upgradePassiveGear(
+    gearId: PassiveGearId,
+  ):
+    | { ok: true; profile: PlayerProfile; newLevel: number; shardCost: number }
+    | { ok: false; error: string } {
+    const def = getPassiveGearById(gearId);
+    if (!def) {
+      return { ok: false, error: 'Unknown passive gear.' };
+    }
+    const current = this.getProfile();
+    const curLv = Math.max(0, Math.min(def.maxLevel, current.passiveGearLevels[gearId] ?? 0));
+    if (curLv >= def.maxLevel) {
+      return { ok: false, error: `${def.name} is already at max Lv.${def.maxLevel}.` };
+    }
+    const nextTier = def.tiers[curLv];
+    if (!nextTier) {
+      return { ok: false, error: 'Passive gear tier unavailable.' };
+    }
+    if (current.soulShards < nextTier.shardCost) {
+      return { ok: false, error: 'Not enough Soul Shards.' };
+    }
+
+    const updated = this.saveProfile({
+      ...current,
+      soulShards: current.soulShards - nextTier.shardCost,
+      passiveGearLevels: {
+        ...current.passiveGearLevels,
+        [gearId]: nextTier.level,
+      },
+      passiveGearEquipped: {
+        ...current.passiveGearEquipped,
+        [gearId]: curLv === 0 ? true : current.passiveGearEquipped[gearId],
+      },
+    });
+    return { ok: true, profile: updated, newLevel: nextTier.level, shardCost: nextTier.shardCost };
+  }
+
+  togglePassiveGearEquip(
+    gearId: PassiveGearId,
+  ): { ok: true; profile: PlayerProfile; equipped: boolean } | { ok: false; error: string } {
+    const def = getPassiveGearById(gearId);
+    if (!def) {
+      return { ok: false, error: 'Unknown passive gear.' };
+    }
+    const current = this.getProfile();
+    const curLv = Math.max(0, current.passiveGearLevels[gearId] ?? 0);
+    if (curLv <= 0) {
+      return { ok: false, error: `Purchase ${def.name} first.` };
+    }
+    const nextEquipped = !current.passiveGearEquipped[gearId];
+    const updated = this.saveProfile({
+      ...current,
+      passiveGearEquipped: {
+        ...current.passiveGearEquipped,
+        [gearId]: nextEquipped,
+      },
+    });
+    return { ok: true, profile: updated, equipped: nextEquipped };
+  }
+
   setCarryInEmeralds(
     rawAmount: number,
   ): { ok: true; profile: PlayerProfile; carryInEmeralds: number } | { ok: false; error: string } {
@@ -1414,6 +1538,14 @@ export class AccountStorageService {
         ...current.talents,
         bedMastery: current.talents.bedMastery ?? 0,
         printerOverclock: current.talents.printerOverclock ?? 0,
+      },
+      passiveGearLevels: {
+        armored_vest: current.passiveGearLevels.armored_vest ?? 0,
+        swift_boots: current.passiveGearLevels.swift_boots ?? 0,
+      },
+      passiveGearEquipped: {
+        armored_vest: Boolean(current.passiveGearEquipped.armored_vest),
+        swift_boots: Boolean(current.passiveGearEquipped.swift_boots),
       },
     };
   }
@@ -2549,6 +2681,8 @@ export class AccountStorageService {
         ru: profile.roomUpgrades,
         ug: profile.unlockedGearIds,
         eg: profile.equippedGear,
+        pgl: profile.passiveGearLevels,
+        pge: profile.passiveGearEquipped,
         uw: profile.unlockedWeapons,
         wl: profile.weaponLevels,
         sws: profile.secondWeaponSlotUnlocked,
@@ -2630,6 +2764,8 @@ export class AccountStorageService {
                 roomUpgrades: m.ru,
                 unlockedGearIds: m.ug,
                 equippedGear: m.eg,
+                passiveGearLevels: m.pgl,
+                passiveGearEquipped: m.pge,
                 unlockedWeapons: m.uw,
                 weaponLevels: m.wl,
                 secondWeaponSlotUnlocked: m.sws,
@@ -2720,12 +2856,23 @@ export class AccountStorageService {
   }
 
   resetSandboxProfile(): PlayerProfile {
+    return this.resetAccountProgress();
+  }
+
+  /**
+   * Completely wipes & re-initializes the main account save back to a fresh Lv.1 state
+   * (preserving callsign if present). Strictly writes ONLY this.storageKey so
+   * yna_match_logs_v1 and yna_ui_settings_v1 remain 100% untouched.
+   */
+  resetAccountProgress(): PlayerProfile {
     const current = this.getProfile();
-    const fresh = createDefaultProfile();
+    const now = Date.now();
+    const fresh = createDefaultProfile(now);
+    const preservedCallsign = current.callsign?.trim() ? current.callsign : fresh.callsign;
     return this.saveProfile({
       ...fresh,
-      callsign: current.callsign,
-      avatarId: current.avatarId,
+      callsign: preservedCallsign,
+      dailyMissions: createDefaultDailyMissionsState(1, now, preservedCallsign),
     });
   }
 }

@@ -202,26 +202,29 @@ function PocketSlotButton({
       }}
       onContextMenu={(e) => e.preventDefault()}
       style={itemId ? { borderColor: `${accent}aa` } : undefined}
-      className={`pointer-events-auto touch-none select-none relative w-[48px] h-[52px] rounded-xl border flex flex-col items-center justify-center gap-0.5 transition-transform shrink-0 shadow-[0_6px_16px_rgba(0,0,0,0.68)] ${
+      className={`pointer-events-auto touch-none select-none relative overflow-hidden w-[clamp(40px,min(13.8cqw,calc(46px_*_var(--hud-btn-scale,1))),58px)] h-[clamp(42px,min(14.8cqw,calc(50px_*_var(--hud-btn-scale,1))),62px)] rounded-xl border flex flex-col items-center justify-center gap-0.5 transition-transform shrink-0 shadow-[0_6px_16px_rgba(0,0,0,0.68)] ${
         itemId
           ? 'bg-[#0b1322]/96 text-white cursor-pointer active:scale-92'
           : 'bg-[#090d16]/76 border-dashed border-white/16 text-slate-500 cursor-default'
       }`}
     >
-      <span className="absolute top-0.5 left-1 text-[7.5px] font-black font-mono-num text-slate-400/80 leading-none">
+      <span className="absolute top-0.5 left-1 text-[clamp(6.5px,calc(7.5px_*_var(--hud-btn-scale,1)),9.5px)] font-black font-mono-num text-slate-400/80 leading-none">
         {slot + 1}
       </span>
       {itemId ? (
         <>
           <span style={{ color: accent }} className="leading-none">
-            <BmItemSvgIcon itemId={itemId} className="w-4 h-4" />
+            <BmItemSvgIcon
+              itemId={itemId}
+              className="w-[clamp(13px,calc(16px_*_var(--hud-btn-scale,1)),20px)] h-[clamp(13px,calc(16px_*_var(--hud-btn-scale,1)),20px)]"
+            />
           </span>
-          <span className="text-[8px] font-black tracking-wide leading-none whitespace-nowrap text-slate-100">
+          <span className="text-[clamp(7px,calc(8px_*_var(--hud-btn-scale,1)),10px)] font-black tracking-wide leading-none whitespace-nowrap text-slate-100">
             {label}
           </span>
         </>
       ) : (
-        <span className="text-[8px] font-bold tracking-wider uppercase text-slate-500 leading-none">
+        <span className="text-[clamp(7px,calc(8px_*_var(--hud-btn-scale,1)),10px)] font-bold tracking-wider uppercase text-slate-500 leading-none">
           EMPTY
         </span>
       )}
@@ -326,11 +329,12 @@ function CombatControlsClusterInner({
   return (
     <div
       data-testid="left-combat-cluster"
-      className="pointer-events-none w-full flex flex-col gap-2 pb-0.5"
+      style={{ containerType: 'inline-size' }}
+      className="pointer-events-none w-full max-w-full min-w-0 flex flex-col gap-[clamp(6px,calc(8px_*_var(--hud-btn-scale,1)),10px)] pb-0.5"
     >
       {/* UPPER COMPACT ROW: AUTO/MANUAL TOGGLE + WEAPON SWAP BUTTON + ACTIVE BUFF TAGS */}
-      <div className="pointer-events-none flex items-center justify-between gap-2 w-full">
-        <div className="pointer-events-none flex items-center gap-1.5 min-w-0">
+      <div className="pointer-events-none flex items-center justify-between gap-[clamp(4px,calc(6px_*_var(--hud-btn-scale,1)),8px)] w-full max-w-full min-w-0">
+        <div className="pointer-events-none flex items-center gap-[clamp(4px,calc(6px_*_var(--hud-btn-scale,1)),8px)] min-w-0 flex-1">
           {/* Compact AUTO / MANUAL Fire Mode Segmented Button */}
           <button
             type="button"
@@ -358,21 +362,21 @@ function CombatControlsClusterInner({
               e.currentTarget.blur();
             }}
             onContextMenu={(e) => e.preventDefault()}
-            className="pointer-events-auto touch-none select-none inline-flex items-center gap-0.5 p-0.5 min-h-[34px] rounded-xl bg-[#090d16]/94 border border-white/16 shadow-[0_4px_14px_rgba(0,0,0,0.68)] cursor-pointer active:scale-95 transition-transform shrink-0"
+            className="pointer-events-auto touch-none select-none inline-flex items-center gap-0.5 p-0.5 min-h-[clamp(30px,calc(34px_*_var(--hud-btn-scale,1)),44px)] rounded-xl bg-[#090d16]/96 border border-white/18 shadow-[0_4px_14px_rgba(0,0,0,0.68)] cursor-pointer active:scale-95 transition-transform shrink-0 overflow-hidden"
           >
             <span
-              className={`px-2 py-1 rounded-lg text-[9px] font-black tracking-wider leading-none transition-colors ${
+              className={`px-[clamp(6px,calc(8px_*_var(--hud-btn-scale,1)),10px)] py-[clamp(3px,calc(4px_*_var(--hud-btn-scale,1)),5px)] rounded-lg text-[clamp(8px,calc(9px_*_var(--hud-btn-scale,1)),11px)] font-black tracking-wider leading-none whitespace-nowrap transition-colors ${
                 isAutoFire
-                  ? 'bg-sky-500/30 border border-sky-400/75 text-sky-200'
+                  ? 'bg-sky-500/30 border border-sky-400/75 text-sky-100'
                   : 'border border-transparent text-slate-400'
               }`}
             >
               AUTO
             </span>
             <span
-              className={`px-2 py-1 rounded-lg text-[9px] font-black tracking-wider leading-none transition-colors ${
+              className={`px-[clamp(6px,calc(8px_*_var(--hud-btn-scale,1)),10px)] py-[clamp(3px,calc(4px_*_var(--hud-btn-scale,1)),5px)] rounded-lg text-[clamp(8px,calc(9px_*_var(--hud-btn-scale,1)),11px)] font-black tracking-wider leading-none whitespace-nowrap transition-colors ${
                 !isAutoFire
-                  ? 'bg-amber-500/30 border border-amber-400/80 text-amber-200'
+                  ? 'bg-amber-500/30 border border-amber-400/80 text-amber-100'
                   : 'border border-transparent text-slate-400'
               }`}
             >
@@ -407,7 +411,7 @@ function CombatControlsClusterInner({
               e.currentTarget.blur();
             }}
             onContextMenu={(e) => e.preventDefault()}
-            className={`pointer-events-auto touch-none select-none inline-flex items-center gap-1.5 min-h-[34px] px-2.5 py-1 rounded-xl border shadow-[0_4px_14px_rgba(0,0,0,0.68)] transition-transform whitespace-nowrap shrink-0 ${
+            className={`pointer-events-auto touch-none select-none inline-flex items-center gap-1.5 min-h-[clamp(30px,calc(34px_*_var(--hud-btn-scale,1)),44px)] px-[clamp(8px,calc(10px_*_var(--hud-btn-scale,1)),13px)] py-[clamp(3px,calc(4px_*_var(--hud-btn-scale,1)),5px)] rounded-xl border shadow-[0_4px_14px_rgba(0,0,0,0.68)] transition-transform whitespace-nowrap min-w-0 max-w-full overflow-hidden ${
               isFlamethrower && flamethrowerFuelState === 'empty'
                 ? 'bg-[#2c0912]/95 border-rose-500/85 text-rose-100 animate-pulse cursor-pointer active:scale-95'
                 : isFlamethrower && flamethrowerFuelState === 'low'
@@ -417,13 +421,13 @@ function CombatControlsClusterInner({
                     : whipLatched
                       ? 'bg-[#260b1c]/95 border-fuchsia-400/80 text-fuchsia-100 cursor-pointer active:scale-95'
                       : canSwapWeapon
-                        ? 'bg-[#090d16]/94 border-white/18 hover:border-amber-400/65 text-slate-100 cursor-pointer active:scale-95'
-                        : 'bg-[#090d16]/86 border-white/10 text-slate-400 cursor-default'
+                        ? 'bg-[#090d16]/96 border-white/18 hover:border-amber-400/65 text-slate-100 cursor-pointer active:scale-95'
+                        : 'bg-[#090d16]/88 border-white/12 text-slate-300 cursor-default'
             }`}
           >
             <WeaponSvgIcon
               weaponId={activeWeaponId}
-              className={`w-4 h-4 shrink-0 ${
+              className={`w-[clamp(13px,calc(16px_*_var(--hud-btn-scale,1)),20px)] h-[clamp(13px,calc(16px_*_var(--hud-btn-scale,1)),20px)] shrink-0 ${
                 isFlamethrower
                   ? flamethrowerFuelState === 'empty'
                     ? 'text-rose-400'
@@ -437,14 +441,14 @@ function CombatControlsClusterInner({
                       : 'text-amber-300'
               }`}
             />
-            <span className="text-[9.5px] font-black tracking-wide leading-none">
+            <span className="text-[clamp(8.5px,calc(9.5px_*_var(--hud-btn-scale,1)),11.5px)] font-black tracking-wide leading-none truncate">
               {WEAPON_SHORT_LABEL[activeWeaponId]}
             </span>
 
             {isRoulette && (
               <span
                 data-testid="roulette-cylinder-badge"
-                className={`text-[9.5px] font-black font-mono-num tabular-nums leading-none pl-1 border-l border-white/15 ${
+                className={`text-[9.5px] font-black font-mono-num tabular-nums leading-none pl-1 border-l border-white/15 shrink-0 ${
                   rouletteDanger ? 'text-rose-300' : 'text-slate-200'
                 }`}
               >
@@ -501,10 +505,10 @@ function CombatControlsClusterInner({
       </div>
 
       {/* BOTTOM PRIMARY THUMB ROW: LEFT [DODGE + FIRE]  <-- generous gap -->  RIGHT [P1 + P2 + BM SHOP] */}
-      <div className="pointer-events-none flex items-end justify-between gap-2 w-full">
+      <div className="pointer-events-none flex items-end justify-between gap-[clamp(4px,calc(6px_*_var(--hud-btn-scale,1)),10px)] w-full max-w-full min-w-0">
         {/* Left Combat Thumb Zone */}
-        <div className="pointer-events-none flex items-center gap-2.5 shrink-0">
-          {/* Ergonomic Circular Timed Dodge Button (62x62px, zero edge overlap) */}
+        <div className="pointer-events-none flex items-center gap-[clamp(4px,calc(8px_*_var(--hud-btn-scale,1)),10px)] shrink-0">
+          {/* Ergonomic Circular Timed Dodge Button (scales cleanly via --hud-btn-scale, zero overlap) */}
           <button
             type="button"
             tabIndex={-1}
@@ -527,7 +531,7 @@ function CombatControlsClusterInner({
               e.currentTarget.blur();
             }}
             onContextMenu={(e) => e.preventDefault()}
-            className={`pointer-events-auto touch-none select-none relative w-[62px] h-[62px] rounded-full border-2 flex flex-col items-center justify-center transition-transform shrink-0 shadow-[0_8px_20px_rgba(0,0,0,0.78)] ${
+            className={`pointer-events-auto touch-none select-none relative overflow-hidden w-[clamp(48px,min(17.5cqw,calc(58px_*_var(--hud-btn-scale,1))),72px)] h-[clamp(48px,min(17.5cqw,calc(58px_*_var(--hud-btn-scale,1))),72px)] rounded-full border-2 flex flex-col items-center justify-center transition-transform shrink-0 shadow-[0_8px_20px_rgba(0,0,0,0.78)] ${
               threatPulse
                 ? 'bg-[#0c4a6e] border-amber-300 text-white cursor-pointer active:scale-90 animate-pulse shadow-[0_0_22px_rgba(251,191,36,0.78)]'
                 : counterActive && dodgeReady
@@ -571,7 +575,7 @@ function CombatControlsClusterInner({
               strokeWidth="2.4"
               strokeLinecap="round"
               strokeLinejoin="round"
-              className={`w-4 h-4 ${threatPulse ? 'text-amber-300' : syringeBuffActive ? 'text-purple-300' : 'text-sky-300'}`}
+              className={`w-[clamp(13px,calc(16px_*_var(--hud-btn-scale,1)),20px)] h-[clamp(13px,calc(16px_*_var(--hud-btn-scale,1)),20px)] ${threatPulse ? 'text-amber-300' : syringeBuffActive ? 'text-purple-300' : 'text-sky-300'}`}
               aria-hidden="true"
             >
               <path d="M5 12h11" />
@@ -579,12 +583,12 @@ function CombatControlsClusterInner({
               <path d="M3 8h4" />
               <path d="M3 16h4" />
             </svg>
-            <span className="text-[8.5px] font-black tracking-[0.06em] leading-none mt-0.5 font-mono-num">
+            <span className="text-[clamp(7.5px,calc(8.5px_*_var(--hud-btn-scale,1)),10.5px)] font-black tracking-[0.06em] leading-none mt-0.5 font-mono-num">
               {dodgeReady ? (threatPulse ? 'DODGE!' : 'DODGE') : `${dodgeCd.toFixed(1)}s`}
             </span>
           </button>
 
-          {/* Manual FIRE Button (Only visible in MANUAL mode, clean 10px gap beside DODGE) */}
+          {/* Manual FIRE Button (Only visible in MANUAL mode, clean gap beside DODGE) */}
           {!isAutoFire && (
             <button
               type="button"
@@ -613,7 +617,7 @@ function CombatControlsClusterInner({
                 e.currentTarget.blur();
               }}
               onContextMenu={(e) => e.preventDefault()}
-              className={`pointer-events-auto touch-none select-none relative w-[62px] h-[62px] rounded-full border-2 flex flex-col items-center justify-center transition-transform shrink-0 shadow-[0_8px_20px_rgba(0,0,0,0.78)] ${
+              className={`pointer-events-auto touch-none select-none relative overflow-hidden w-[clamp(48px,min(17.5cqw,calc(58px_*_var(--hud-btn-scale,1))),72px)] h-[clamp(48px,min(17.5cqw,calc(58px_*_var(--hud-btn-scale,1))),72px)] rounded-full border-2 flex flex-col items-center justify-center transition-transform shrink-0 shadow-[0_8px_20px_rgba(0,0,0,0.78)] ${
                 !hasManualWeapon
                   ? 'bg-[#090d16]/88 border-white/15 text-slate-400 opacity-65 cursor-not-allowed'
                   : counterActive
@@ -667,7 +671,7 @@ function CombatControlsClusterInner({
                 />
               </svg>
               <CrosshairIcon
-                className={`w-4 h-4 ${
+                className={`w-[clamp(13px,calc(16px_*_var(--hud-btn-scale,1)),20px)] h-[clamp(13px,calc(16px_*_var(--hud-btn-scale,1)),20px)] ${
                   !hasManualWeapon
                     ? 'text-slate-400'
                     : counterActive
@@ -677,7 +681,7 @@ function CombatControlsClusterInner({
                         : 'text-amber-400'
                 }`}
               />
-              <span className="text-[8.5px] font-black tracking-[0.06em] leading-none mt-0.5 font-mono-num">
+              <span className="text-[clamp(7.5px,calc(8.5px_*_var(--hud-btn-scale,1)),10.5px)] font-black tracking-[0.06em] leading-none mt-0.5 font-mono-num">
                 {!hasManualWeapon
                   ? 'NO GUN'
                   : shotgunCd > 0.02
@@ -693,7 +697,7 @@ function CombatControlsClusterInner({
         {/* Right Black Market Pocket Slots (2) + Black Market Shop Button (Zero Overlap) */}
         <div
           data-testid="bm-pocket-bar"
-          className="pointer-events-none flex items-end gap-1.5 shrink-0"
+          className="pointer-events-none flex items-end gap-[clamp(4px,calc(6px_*_var(--hud-btn-scale,1)),8px)] shrink-0"
         >
           <PocketSlotButton slot={0} itemId={pocketSlot0} onUse={onUsePocketSlot} />
           <PocketSlotButton slot={1} itemId={pocketSlot1} onUse={onUsePocketSlot} />
@@ -729,7 +733,7 @@ function CombatControlsClusterInner({
               e.currentTarget.blur();
             }}
             onContextMenu={(e) => e.preventDefault()}
-            className={`pointer-events-auto touch-none select-none min-w-[54px] h-[52px] px-2 rounded-xl border flex flex-col items-center justify-center gap-0.5 transition-transform shrink-0 shadow-[0_6px_16px_rgba(0,0,0,0.68)] cursor-pointer active:scale-92 ${
+            className={`pointer-events-auto touch-none select-none relative overflow-hidden min-w-[clamp(44px,min(15.5cqw,calc(52px_*_var(--hud-btn-scale,1))),65px)] h-[clamp(42px,min(14.8cqw,calc(50px_*_var(--hud-btn-scale,1))),62px)] px-[clamp(6px,calc(8px_*_var(--hud-btn-scale,1)),10px)] rounded-xl border flex flex-col items-center justify-center gap-0.5 transition-transform shrink-0 shadow-[0_6px_16px_rgba(0,0,0,0.68)] cursor-pointer active:scale-92 ${
               !bmAccountUnlocked
                 ? 'bg-[#090d16]/82 border-white/12 text-slate-400'
                 : bmShopOpen
@@ -748,7 +752,7 @@ function CombatControlsClusterInner({
               strokeWidth="2.1"
               strokeLinecap="round"
               strokeLinejoin="round"
-              className={`w-4 h-4 ${
+              className={`w-[clamp(13px,calc(16px_*_var(--hud-btn-scale,1)),20px)] h-[clamp(13px,calc(16px_*_var(--hud-btn-scale,1)),20px)] ${
                 !bmAccountUnlocked
                   ? 'text-slate-500'
                   : bmUnlocked || canAffordBmUnlock
@@ -761,7 +765,7 @@ function CombatControlsClusterInner({
               <path d="M4 9v10a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1V9" />
               <path d="M9 14h6" />
             </svg>
-            <span className="text-[8.5px] font-black font-mono-num tracking-wide leading-none whitespace-nowrap">
+            <span className="text-[clamp(7.5px,calc(8.5px_*_var(--hud-btn-scale,1)),10.5px)] font-black font-mono-num tracking-wide leading-none whitespace-nowrap">
               {!bmAccountUnlocked
                 ? 'LV.5'
                 : !bmUnlocked

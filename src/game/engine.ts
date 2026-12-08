@@ -39,6 +39,9 @@ import {
 import { GridNav } from './nav';
 import {
   createDefaultSurvivalTalents,
+  getPassiveGearBonusHp,
+  getPassiveGearSpeedMult,
+  getPermanentWeaponById,
   getTalentBedMasteryMult,
   getTalentDeepSleepMult,
   getTalentFastHandsBonusPct,
@@ -52,6 +55,7 @@ import {
   type SurvivalTalentLevels,
 } from './metaProgression';
 import { accountStorageService, type MatchLaunchLoadout } from '../services/accountStorage';
+import { logMatchResult } from '../services/matchLogger';
 import {
   HellZoneSystem,
   openHellZoneGate,
@@ -536,6 +540,13 @@ export class GameEngine implements WorldView {
   private playerLootedEmeralds = 0;
   private prevTrackedPlayerEmeralds = 0;
   private playerBedCashAcc = 0;
+  private playerRoomCashEarned = 0;
+  private playerForestCashEarned = 0;
+  private playerOutsideSec = 0;
+  private playerMaxDoorLv = 0;
+  private playerMaxTurretLv = 0;
+  private playerDeathCause: string | null = null;
+  private pendingZone2DeathCheck = false;
   private night3RaidTriggered = false;
 
   getPlayerVisionRadiusMult(): number {
@@ -1516,7 +1527,12 @@ export class GameEngine implements WorldView {
       nextEntityId: () => engine.nextZone2Id++,
       getPlayerDamageMultiplier: () => engine.getPlayerWeaponDamageMult(),
       applyDamageToSurvivor: (s, dmg) => {
-        engine.applyDamageToSurvivor(s, dmg);
+        if (s.isPlayer) engine.pendingZone2DeathCheck = true;
+        try {
+          engine.applyDamageToSurvivor(s, dmg);
+        } finally {
+          if (s.isPlayer) engine.pendingZone2DeathCheck = false;
+        }
       },
       triggerPerfectDodge: (actor) => {
         engine.triggerPerfectDodge('survivor', actor.x, actor.y);
@@ -1530,6 +1546,7 @@ export class GameEngine implements WorldView {
       },
       addPlayerCashStat: (cash) => {
         engine.stats.cash += cash;
+        engine.playerForestCashEarned += cash;
       },
       addKillStat: () => {
         engine.stats.kills += 1;
@@ -1832,6 +1849,13 @@ export class GameEngine implements WorldView {
     this.playerLootedEmeralds = 0;
     this.prevTrackedPlayerEmeralds = 0;
     this.playerBedCashAcc = 0;
+    this.playerRoomCashEarned = 0;
+    this.playerForestCashEarned = 0;
+    this.playerOutsideSec = 0;
+    this.playerMaxDoorLv = 0;
+    this.playerMaxTurretLv = 0;
+    this.playerDeathCause = null;
+    this.pendingZone2DeathCheck = false;
     this.night3RaidTriggered = false;
     this.activeSurvivorPerk = null;
     this.activeMonsterRelic = null;
@@ -2005,8 +2029,11 @@ export class GameEngine implements WorldView {
     this.activeSurvivorPerk = profile.equippedSurvivorPerk;
     this.activeMonsterRelic = null;
     this.activeEquippedWeapon = profile.equippedGear.weapon;
-    this.activeEquippedWearable = profile.equippedGear.wearable;
+    this.activeEquippedWearable = null;
     this.stats.bountyActive = profile.winStreak >= 3;
+
+    const passiveGearLevels = launchLoadout.passiveGearLevels ?? profile.passiveGearLevels;
+    const passiveGearEquipped = launchLoadout.passiveGearEquipped ?? profile.passiveGearEquipped;
 
     const guaranteeRarePlus = profile.pendingBloodOffering === 'cursed_reroll_plus';
     if (guaranteeRarePlus) {
@@ -2038,12 +2065,14 @@ export class GameEngine implements WorldView {
       if (p.role === 'survivor') {
         const sp = spawns[si % 4];
         const isHumanSurvivor = p.isPlayer || (!hasPlayerSurvivor && si === 0);
-        const hasSpeedBoots = isHumanSurvivor && this.activeEquippedWearable === 'speed_boots';
-        const hasArmoredVest = isHumanSurvivor && this.activeEquippedWearable === 'armored_vest';
-        const startSpeed = hasSpeedBoots
-          ? SURVIVOR_BASE_SPEED * GEAR_SPEED_BOOTS_MULT
-          : SURVIVOR_BASE_SPEED;
-        const startMaxHp = hasArmoredVest ? Math.round(100 * GEAR_ARMORED_VEST_HP_MULT) : 100;
+        const vestLv = passiveGearLevels?.armored_vest ?? 0;
+        const vestOn = Boolean(passiveGearEquipped?.armored_vest);
+        const bootsLv = passiveGearLevels?.swift_boots ?? 0;
+        const bootsOn = Boolean(passiveGearEquipped?.swift_boots);
+        const bonusMaxHp = isHumanSurvivor ? getPassiveGearBonusHp(vestLv, vestOn) : 0;
+        const swiftBootsMult = isHumanSurvivor ? getPassiveGearSpeedMult(bootsLv, bootsOn) : 1;
+        const startSpeed = SURVIVOR_BASE_SPEED * swiftBootsMult;
+        const startMaxHp = 100 + bonusMaxHp;
         let playerSlots: [WeaponId, WeaponId | null] | undefined;
         if (isHumanSurvivor) {
           const rawS0 = this.configuredWeaponSlots
@@ -3377,12 +3406,16 @@ export class GameEngine implements WorldView {
     const fastHandsMult = isPlayerShot ? 1 + getTalentFastHandsBonusPct(this.activeTalents) : 1;
     const scaledAmount = (hasGraveRobber ? amount * 2 : amount) * fastHandsMult;
     const pickupsBefore = this.forestPickups.length;
+    const playerCashBefore = pSurv ? pSurv.cash : 0;
     if (hasGraveRobber) this.suppressCrateNoise = true;
     let broke = false;
     try {
       broke = applyDamageToForestCrateSystem(this.woodsCtx, crate, scaledAmount, shooterId);
     } finally {
       if (hasGraveRobber) this.suppressCrateNoise = false;
+    }
+    if (pSurv && pSurv.cash > playerCashBefore) {
+      this.playerForestCashEarned += Math.round(pSurv.cash - playerCashBefore);
     }
     if (broke && isPlayerShot) {
       this.stats.forestCratesBroken = (this.stats.forestCratesBroken ?? 0) + 1;
@@ -3563,6 +3596,8 @@ export class GameEngine implements WorldView {
     const pickupsBefore = this.forestPickups.length;
     const scaledAmount =
       (z.bearTrapVulnT ?? 0) > 0 ? Math.round(amount * BM_BEAR_TRAP_VULN_MULT) : amount;
+    const pSurvBefore = this.getPlayerSurvivor();
+    const playerCashBefore = pSurvBefore ? pSurvBefore.cash : 0;
     const dealt = applyDamageToZombieSystem(
       this.woodsCtx,
       z,
@@ -3572,6 +3607,9 @@ export class GameEngine implements WorldView {
       kbY,
       damageSource,
     );
+    if (pSurvBefore && pSurvBefore.cash > playerCashBefore) {
+      this.playerForestCashEarned += Math.round(pSurvBefore.cash - playerCashBefore);
+    }
     if (this.hasPlayerContract('abyssal_poacher') && this.forestPickups.length > pickupsBefore) {
       for (let i = this.forestPickups.length - 1; i >= pickupsBefore; i--) {
         if (this.forestPickups[i].kind === 'emerald') {
@@ -3837,10 +3875,33 @@ export class GameEngine implements WorldView {
     this.onEventFeed?.(`${m.name} unleashed BLACKOUT SHROUD (10s)!`, 'danger');
   }
 
+  private classifyDeathCause(deathMessage: string): string {
+    if (this.pendingZone2DeathCheck) return 'Zone2Monster';
+    if (deathMessage.includes('Hell Zone') || deathMessage.includes('lava')) return 'HellLava';
+    if (
+      deathMessage.includes('Woodland') ||
+      deathMessage.includes('Woods') ||
+      deathMessage.includes('Brute') ||
+      deathMessage.includes('Stalker') ||
+      deathMessage.includes('Zombie')
+    ) {
+      return 'Zone1Zombie';
+    }
+    if (this.monster && deathMessage.includes(this.monster.name)) return 'Boss';
+    if (deathMessage.includes('eliminated by')) {
+      const rivalKill = this.survivors.some(
+        (other) => !other.isPlayer && deathMessage.includes(other.name),
+      );
+      if (rivalKill) return 'Rival';
+    }
+    return 'Boss';
+  }
+
   private eliminateSurvivor(s: Survivor, deathMessage: string): void {
     if (!s.alive) return;
     if (s.isPlayer && this.tryTriggerPhoenixSave('lethal_hit')) return;
     if (s.isPlayer) {
+      this.playerDeathCause = this.classifyDeathCause(deathMessage);
       this.syncPlayerEmeraldTracking();
     }
     s.alive = false;
@@ -4235,6 +4296,26 @@ export class GameEngine implements WorldView {
     this.phaseTimer -= dt;
     this.stats.time += dt;
     this.stats.survivalSec = Math.floor(this.stats.time);
+    const pSurvTelemetry = this.getPlayerSurvivor();
+    if (pSurvTelemetry && pSurvTelemetry.alive) {
+      if (!isPointInMansion(pSurvTelemetry.x, pSurvTelemetry.y)) {
+        this.playerOutsideSec += dt;
+      }
+      if (pSurvTelemetry.roomId !== null) {
+        const pRm = this.rooms[pSurvTelemetry.roomId];
+        if (pRm) {
+          const doorLvDisp = pRm.doorLv + 1;
+          if (doorLvDisp > this.playerMaxDoorLv) this.playerMaxDoorLv = doorLvDisp;
+          for (let i = 0; i < pRm.slots.length; i++) {
+            const b = pRm.slots[i].building;
+            if (b && b.kind === 'turret') {
+              const tLvDisp = b.lv + 1;
+              if (tLvDisp > this.playerMaxTurretLv) this.playerMaxTurretLv = tLvDisp;
+            }
+          }
+        }
+      }
+    }
     if (this.defenderShakeT > 0) {
       this.defenderShakeT = Math.max(0, this.defenderShakeT - dt);
     }
@@ -4999,7 +5080,10 @@ export class GameEngine implements WorldView {
           const whole = Math.floor(s.incAcc);
           s.cash += whole;
           s.incAcc -= whole;
-          if (s.isPlayer) this.stats.cash += whole;
+          if (s.isPlayer) {
+            this.stats.cash += whole;
+            this.playerRoomCashEarned += whole;
+          }
         }
         const bedPopupActive =
           s.isSleeping || (s.isPlayer && this.hasPlayerContract('shadow_twin'));
@@ -5114,7 +5198,13 @@ export class GameEngine implements WorldView {
     const doorLvBefore = pRoom ? pRoom.doorLv : 0;
     const doorBrokenBefore = pRoom ? pRoom.doorBroken : true;
 
+    const playerCashBeforeWoods = pSurv ? pSurv.cash : 0;
+
     updateWoodsSystem(this.woodsCtx, dt);
+
+    if (pSurv && pSurv.cash > playerCashBeforeWoods) {
+      this.playerForestCashEarned += Math.round(pSurv.cash - playerCashBeforeWoods);
+    }
 
     if (pRoom && pRoom.doorLv > doorLvBefore) {
       this.stats.doorUpgrades = (this.stats.doorUpgrades ?? 0) + (pRoom.doorLv - doorLvBefore);
@@ -6183,6 +6273,69 @@ export class GameEngine implements WorldView {
       bountyActive: finalStats.bountyActive,
       nightmareXpEarned: nightmareXpAward?.xpEarned ?? 0,
     };
+    if (typeof window !== 'undefined' && window.localStorage) {
+      const pSurv = this.getPlayerSurvivor();
+      const profile = accountStorageService.getProfile();
+      const outsideForestPct =
+        this.stats.time > 0
+          ? Math.min(100, Math.round((this.playerOutsideSec / this.stats.time) * 100))
+          : 0;
+      const rawSlots = pSurv?.weaponSlots ?? ['pistol', null];
+      const weapons: string[] = [];
+      for (let i = 0; i < rawSlots.length; i++) {
+        const wId = rawSlots[i];
+        if (!wId) continue;
+        const wName =
+          wId === 'pistol'
+            ? 'Pistol'
+            : (getPermanentWeaponById(wId)?.name ?? wId);
+        weapons.push(wName);
+      }
+      const talentParts: string[] = [];
+      if (this.activeTalents.printerOverclock > 0) talentParts.push(`Pr${this.activeTalents.printerOverclock}`);
+      if (this.activeTalents.bedMastery > 0) talentParts.push(`Bd${this.activeTalents.bedMastery}`);
+      if (this.activeTalents.starting_cash > 0) talentParts.push(`Sc${this.activeTalents.starting_cash}`);
+      if (this.activeTalents.fast_hands > 0) talentParts.push(`Fh${this.activeTalents.fast_hands}`);
+      if (this.activeTalents.night_vision > 0) talentParts.push(`Nv${this.activeTalents.night_vision}`);
+      if (this.activeTalents.deep_sleep > 0) talentParts.push(`Ds${this.activeTalents.deep_sleep}`);
+      if (this.activeTalents.quick_reflexes > 0) talentParts.push(`Qr${this.activeTalents.quick_reflexes}`);
+      if (this.activeTalents.smuggler_pocket > 0) talentParts.push(`Sm${this.activeTalents.smuggler_pocket}`);
+
+      const activeContractDef = this.contractOffer.activeId
+        ? getContractById(this.contractOffer.activeId)
+        : null;
+      const bossFinalLv = this.monster ? this.monster.lv + 1 : 1;
+      const bossFinalHpPct =
+        this.monster && this.monster.maxHp > 0
+          ? Math.max(0, Math.min(100, Math.round((this.monster.hp / this.monster.maxHp) * 100)))
+          : 0;
+      const emeraldsExtracted = won
+        ? Math.max(0, Math.floor(pSurv?.emeralds ?? 0))
+        : pSurv && !pSurv.alive
+          ? Math.max(0, Math.floor(pSurv.emeralds))
+          : 0;
+
+      logMatchResult({
+        playerName: profile.callsign || 'Player',
+        accountLevel: this.matchAccountLevel,
+        outcome: won ? 'WIN' : 'LOSS',
+        deathCause: won ? 'Survived' : (this.playerDeathCause ?? this.classifyDeathCause(sub)),
+        durationSec: survivalSec,
+        roomCashEarned: Math.round(this.playerRoomCashEarned),
+        forestCashEarned: Math.round(this.playerForestCashEarned),
+        emeraldsLooted: this.playerLootedEmeralds,
+        emeraldsExtracted,
+        outsideForestPct,
+        maxDoorLv: this.playerMaxDoorLv,
+        maxTurretLv: this.playerMaxTurretLv,
+        bossFinalLv,
+        bossFinalHpPct,
+        contractName: activeContractDef?.name ?? 'None',
+        weapons: weapons.length > 0 ? weapons : ['Pistol'],
+        talentsSummary: talentParts.length > 0 ? talentParts.join('/') : 'None',
+        bmItemsUsed: this.stats.bmItemsUsed ?? 0,
+      });
+    }
     this.onEnd?.(payload);
   }
 }

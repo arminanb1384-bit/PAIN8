@@ -9,6 +9,8 @@ import {
   CONTRABAND_CATALOG,
   MENU_BLACK_MARKET_CONVERSION_LIST,
   NIGHTMARE_VAULT_COSMETICS,
+  PASSIVE_GEAR_CATALOG,
+  PASSIVE_GEAR_MAX_LEVEL,
   PERMANENT_WEAPON_CATALOG,
   PERMANENT_WEAPON_MAX_LEVEL,
   ROOM_UPGRADE_CATALOG,
@@ -19,6 +21,7 @@ import {
   getContrabandById,
   getDirectCardBloodKeyPrice,
   getNextRoomUpgradeInfo,
+  getPassiveGearById,
   getPermanentWeaponById,
   getPermanentWeaponUpgradeCost,
   getSmugglerPocketCap,
@@ -31,6 +34,7 @@ import {
   type EmeraldConversionId,
   type GachaRollResult,
   type NightmareCosmeticDef,
+  type PassiveGearId,
   type RoomUpgradeItemId,
   type SurvivalTalentId,
 } from '../game/metaProgression';
@@ -254,6 +258,37 @@ function RoomItemGeomIcon({ itemId, color }: { itemId: RoomUpgradeItemId; color:
   );
 }
 
+function PassiveGearGeomIcon({ gearId, color }: { gearId: PassiveGearId; color: string }) {
+  if (gearId === 'armored_vest') {
+    return (
+      <svg viewBox="0 0 32 32" fill="none" className="w-6 h-6 shrink-0" aria-hidden="true">
+        <path
+          d="M9 5H13L16 8L19 5H23L26 11L24 14V26H8V14L6 11L9 5Z"
+          stroke={color}
+          strokeWidth="1.8"
+          strokeLinejoin="round"
+          fill={color}
+          fillOpacity="0.16"
+        />
+        <path d="M16 9V22M11.5 14.5H20.5" stroke={color} strokeWidth="1.4" strokeLinecap="round" />
+      </svg>
+    );
+  }
+  return (
+    <svg viewBox="0 0 32 32" fill="none" className="w-6 h-6 shrink-0" aria-hidden="true">
+      <path
+        d="M9 6H17V18L24 20.5V25H8V6H9Z"
+        stroke={color}
+        strokeWidth="1.8"
+        strokeLinejoin="round"
+        fill={color}
+        fillOpacity="0.16"
+      />
+      <path d="M19 9L25 7M20 13L26 11.5" stroke={color} strokeWidth="1.6" strokeLinecap="round" />
+    </svg>
+  );
+}
+
 function CrateGeomIcon({ color }: { color: string }) {
   return (
     <svg viewBox="0 0 36 36" fill="none" className="w-9 h-9 shrink-0" aria-hidden="true">
@@ -375,6 +410,32 @@ export function ArsenalLoadoutTab({ profile, onProfileChange }: ShopTabProps) {
     }
     onProfileChange(res.profile);
     setNotice(`Starting ${itemId === 'bed' ? 'Bed' : 'Door'} upgraded to Lv.${res.newLevel}!`);
+  };
+
+  const handleUpgradePassiveGear = (gearId: PassiveGearId) => {
+    const res = accountStorageService.upgradePassiveGear(gearId);
+    if (!res.ok) {
+      setNotice(res.error);
+      return;
+    }
+    onProfileChange(res.profile);
+    const def = getPassiveGearById(gearId);
+    setNotice(
+      res.newLevel === 1
+        ? `${def?.name ?? gearId} unlocked & equipped (Lv.1)!`
+        : `${def?.name ?? gearId} upgraded to Lv.${res.newLevel}!`,
+    );
+  };
+
+  const handleTogglePassiveGear = (gearId: PassiveGearId) => {
+    const res = accountStorageService.togglePassiveGearEquip(gearId);
+    if (!res.ok) {
+      setNotice(res.error);
+      return;
+    }
+    onProfileChange(res.profile);
+    const def = getPassiveGearById(gearId);
+    setNotice(`${def?.name ?? gearId} ${res.equipped ? 'enabled' : 'disabled'} for next match.`);
   };
 
   return (
@@ -505,6 +566,107 @@ export function ArsenalLoadoutTab({ profile, onProfileChange }: ShopTabProps) {
               </button>
             </div>
           )}
+        </div>
+      </section>
+
+      {/* Passive Gear (Lv.1-5 Armored Vest & Swift Boots, Zero In-Match HUD Slots) */}
+      <section className="flex flex-col gap-2" data-testid="arsenal-passive-gear">
+        <div className="flex items-center justify-between">
+          <h2 className="text-xs font-extrabold tracking-wide text-white">Passive Gear</h2>
+          <span className="text-[10px] text-slate-400">Auto-Applied at Start</span>
+        </div>
+
+        <div className="flex flex-col gap-2">
+          {PASSIVE_GEAR_CATALOG.map((gear) => {
+            const curLv = Math.max(0, Math.min(gear.maxLevel, profile.passiveGearLevels?.[gear.id] ?? 0));
+            const owned = curLv > 0;
+            const equipped = owned && Boolean(profile.passiveGearEquipped?.[gear.id]);
+            const nextTier = curLv < gear.maxLevel ? gear.tiers[curLv] : null;
+            const curLabel =
+              curLv > 0
+                ? gear.tiers[curLv - 1]?.bonusLabel ?? ''
+                : gear.statUnit === 'hp'
+                  ? '+0 HP'
+                  : '+0% Spd';
+            const nextLabel = nextTier?.bonusLabel ?? null;
+            const canAfford = nextTier !== null && profile.soulShards >= nextTier.shardCost;
+
+            return (
+              <div
+                key={gear.id}
+                data-testid={`passive-gear-${gear.id}`}
+                className={`p-2.5 rounded-xl border flex items-center justify-between gap-2 ${
+                  equipped
+                    ? 'bg-[#0e1a2b] border-emerald-500/45'
+                    : 'bg-[#0c1324] border-white/10'
+                }`}
+              >
+                <div className="flex items-center gap-2 min-w-0">
+                  <PassiveGearGeomIcon gearId={gear.id} color={gear.accentColor} />
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      <span className="text-xs font-extrabold text-white truncate">
+                        {gear.name}
+                      </span>
+                      <span className="text-[10px] font-extrabold text-amber-300 tabular-nums">
+                        Lv.{curLv}/{PASSIVE_GEAR_MAX_LEVEL}
+                      </span>
+                    </div>
+                    <div className="text-[10.5px] font-bold tabular-nums text-slate-300 truncate">
+                      <span>{curLabel}</span>
+                      {nextLabel ? (
+                        <span className="text-emerald-300"> &rarr; {nextLabel}</span>
+                      ) : (
+                        <span className="text-emerald-300"> (MAX)</span>
+                      )}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-1.5 shrink-0">
+                  {owned && (
+                    <button
+                      type="button"
+                      data-testid={`toggle-passive-gear-${gear.id}`}
+                      aria-pressed={equipped}
+                      onClick={() => handleTogglePassiveGear(gear.id)}
+                      className={`min-h-[30px] px-2 rounded-lg text-[10px] font-extrabold tracking-wide transition-colors cursor-pointer ${
+                        equipped
+                          ? 'bg-emerald-600 hover:bg-emerald-500 text-white'
+                          : 'bg-slate-800 hover:bg-slate-700 text-slate-300 border border-white/10'
+                      }`}
+                    >
+                      {equipped ? 'ON' : 'OFF'}
+                    </button>
+                  )}
+
+                  {nextTier ? (
+                    <button
+                      type="button"
+                      data-testid={`upgrade-passive-gear-${gear.id}`}
+                      disabled={!canAfford}
+                      onClick={() => handleUpgradePassiveGear(gear.id)}
+                      className={`min-h-[30px] px-2.5 rounded-lg text-[10px] font-extrabold whitespace-nowrap inline-flex items-center gap-1 tabular-nums transition-transform active:scale-95 ${
+                        canAfford
+                          ? 'bg-amber-500 hover:bg-amber-400 text-slate-950 cursor-pointer'
+                          : 'bg-slate-800 text-slate-500 cursor-not-allowed'
+                      }`}
+                    >
+                      <ShardGeomIcon className="w-2.5 h-2.5" />
+                      <span>
+                        {owned ? `LV.${nextTier.level} · ` : 'BUY · '}
+                        {nextTier.shardCost.toLocaleString()}
+                      </span>
+                    </button>
+                  ) : (
+                    <span className="px-2 py-1 rounded-md bg-emerald-950/60 border border-emerald-500/40 text-[10px] font-extrabold text-emerald-300">
+                      MAXED
+                    </span>
+                  )}
+                </div>
+              </div>
+            );
+          })}
         </div>
       </section>
 

@@ -31,6 +31,27 @@ export interface EquippedBlackMarketGear {
   wearable: BlackMarketGearId | null;
 }
 
+export type PassiveGearId = 'armored_vest' | 'swift_boots';
+export type PassiveGearLevels = Record<PassiveGearId, number>;
+export type PassiveGearEquippedState = Record<PassiveGearId, boolean>;
+
+export interface PassiveGearTierDef {
+  level: number;
+  shardCost: number;
+  bonusValue: number;
+  bonusLabel: string;
+}
+
+export interface PassiveGearDef {
+  id: PassiveGearId;
+  name: string;
+  maxLevel: number;
+  description: string;
+  accentColor: string;
+  statUnit: 'hp' | 'speed_pct';
+  tiers: readonly PassiveGearTierDef[];
+}
+
 export type SurvivalTalentId =
   | 'starting_cash'
   | 'fast_hands'
@@ -477,6 +498,7 @@ export const SOUL_SHARD_ALLOWED_USES = [
   'room_upgrade',
   'weapon_unlock',
   'weapon_level',
+  'passive_gear',
   'talent',
   'skin',
 ] as const;
@@ -590,6 +612,84 @@ export function getPermanentWeaponUpgradeCost(targetLevel: number): number | nul
     }
   }
   return null;
+}
+
+// ============================================================================
+// Upgradable Passive Gear (Lv.1-5 Armored Vest & Swift Boots, Zero HUD Slots)
+// ============================================================================
+
+export const PASSIVE_GEAR_MAX_LEVEL = 5;
+
+export const PASSIVE_GEAR_CATALOG: readonly PassiveGearDef[] = [
+  {
+    id: 'armored_vest',
+    name: 'Armored Vest',
+    maxLevel: PASSIVE_GEAR_MAX_LEVEL,
+    description: 'Reinforced vest granting +30 to +70 bonus Max HP at match start.',
+    accentColor: '#10b981',
+    statUnit: 'hp',
+    tiers: [
+      { level: 1, shardCost: 250, bonusValue: 30, bonusLabel: '+30 HP' },
+      { level: 2, shardCost: 500, bonusValue: 40, bonusLabel: '+40 HP' },
+      { level: 3, shardCost: 850, bonusValue: 50, bonusLabel: '+50 HP' },
+      { level: 4, shardCost: 1300, bonusValue: 60, bonusLabel: '+60 HP' },
+      { level: 5, shardCost: 1900, bonusValue: 70, bonusLabel: '+70 HP' },
+    ],
+  },
+  {
+    id: 'swift_boots',
+    name: 'Swift Boots',
+    maxLevel: PASSIVE_GEAR_MAX_LEVEL,
+    description: 'Lightweight boots granting +4% to +15% passive move speed.',
+    accentColor: '#38bdf8',
+    statUnit: 'speed_pct',
+    tiers: [
+      { level: 1, shardCost: 250, bonusValue: 4, bonusLabel: '+4% Spd' },
+      { level: 2, shardCost: 500, bonusValue: 7, bonusLabel: '+7% Spd' },
+      { level: 3, shardCost: 850, bonusValue: 10, bonusLabel: '+10% Spd' },
+      { level: 4, shardCost: 1300, bonusValue: 13, bonusLabel: '+13% Spd' },
+      { level: 5, shardCost: 1900, bonusValue: 15, bonusLabel: '+15% Spd' },
+    ],
+  },
+] as const;
+
+const PASSIVE_GEAR_MAP = new Map<PassiveGearId, PassiveGearDef>(
+  PASSIVE_GEAR_CATALOG.map((g) => [g.id, g]),
+);
+
+export function getPassiveGearById(id: string): PassiveGearDef | null {
+  return PASSIVE_GEAR_MAP.get(id as PassiveGearId) ?? null;
+}
+
+export function createDefaultPassiveGearLevels(): PassiveGearLevels {
+  return {
+    armored_vest: 0,
+    swift_boots: 0,
+  };
+}
+
+export function createDefaultPassiveGearEquipped(): PassiveGearEquippedState {
+  return {
+    armored_vest: false,
+    swift_boots: false,
+  };
+}
+
+export function getPassiveGearBonusHp(level: number, equipped = true): number {
+  if (!equipped) return 0;
+  const lv = Number.isFinite(level) ? Math.max(0, Math.min(PASSIVE_GEAR_MAX_LEVEL, Math.floor(level))) : 0;
+  if (lv <= 0) return 0;
+  const def = PASSIVE_GEAR_MAP.get('armored_vest');
+  return def?.tiers[lv - 1]?.bonusValue ?? 0;
+}
+
+export function getPassiveGearSpeedMult(level: number, equipped = true): number {
+  if (!equipped) return 1;
+  const lv = Number.isFinite(level) ? Math.max(0, Math.min(PASSIVE_GEAR_MAX_LEVEL, Math.floor(level))) : 0;
+  if (lv <= 0) return 1;
+  const def = PASSIVE_GEAR_MAP.get('swift_boots');
+  const pct = def?.tiers[lv - 1]?.bonusValue ?? 0;
+  return 1 + pct / 100;
 }
 
 // ============================================================================

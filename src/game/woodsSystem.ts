@@ -1,4 +1,9 @@
-import { spawnCursedEmeralds, updateCursedEmeralds } from './blackMarket';
+import {
+  clearZombieBloodGrenadeTaunt,
+  getZombieBloodGrenadeTaunt,
+  spawnCursedEmeralds,
+  updateCursedEmeralds,
+} from './blackMarket';
 import {
   Config,
   computeAccountLevelZombieScaling,
@@ -157,6 +162,71 @@ function wrapZombieAngle(a: number): number {
   while (out > Math.PI) out -= Math.PI * 2;
   while (out < -Math.PI) out += Math.PI * 2;
   return out;
+}
+
+export const STALKER_VISION_AMBUSH_RANGE_MULT = 1.18;
+export const STALKER_VISION_AMBUSH_HALF_ANGLE_MULT = 1.32;
+export const STALKER_VISION_MAX_HALF_ANGLE = 1.05;
+
+export interface StalkerVisionCone {
+  readonly range: number;
+  readonly halfAngle: number;
+}
+
+/**
+ * Single Source of Truth for sight-based Zone 1 zombie (Stalker & Emerald Stalker)
+ * directional vision cone geometry, shared 1:1 between sight detection in woodsSystem.ts
+ * and Canvas 2D green vision cone rendering in renderer.ts.
+ */
+export function getStalkerVisionCone(
+  z: Pick<WoodlandZombie, 'sightRange' | 'visionHalfAngle' | 'ambushActive'>,
+): StalkerVisionCone {
+  const baseRange = z.sightRange ?? Config.ZOMBIE_ARCHETYPES.stalker.sightRange;
+  const baseHalfAngle = z.visionHalfAngle ?? Config.ZOMBIE_ARCHETYPES.stalker.visionHalfAngle;
+  if (z.ambushActive) {
+    return {
+      range: baseRange * STALKER_VISION_AMBUSH_RANGE_MULT,
+      halfAngle: Math.min(
+        STALKER_VISION_MAX_HALF_ANGLE,
+        baseHalfAngle * STALKER_VISION_AMBUSH_HALF_ANGLE_MULT,
+      ),
+    };
+  }
+  return {
+    range: baseRange,
+    halfAngle: baseHalfAngle,
+  };
+}
+
+/**
+ * Exact 1:1 sight detection check for Stalkers and Emerald Stalkers.
+ * Returns true ONLY when the target physically collides with the zombie's body radius
+ * (z.radius + targetRadius) OR enters the exact rendered green vision cone ({ range, halfAngle }).
+ * Zero invisible outer proximity-spot halo outside the cone.
+ */
+export function isPointInStalkerVisionCone(
+  z: Pick<
+    WoodlandZombie,
+    'x' | 'y' | 'radius' | 'aimAngle' | 'facing' | 'sightRange' | 'visionHalfAngle' | 'ambushActive'
+  >,
+  tx: number,
+  ty: number,
+  targetRadius: number,
+): boolean {
+  const dx = tx - z.x;
+  const dy = ty - z.y;
+  const d = Math.hypot(dx, dy);
+
+  // Direct physical body-to-body collision only (no invisible proximity halo)
+  const bodyContactDist = z.radius + Math.max(0, targetRadius);
+  if (d <= bodyContactDist) return true;
+
+  const cone = getStalkerVisionCone(z);
+  if (d > cone.range) return false;
+
+  const heading = z.aimAngle ?? (z.facing >= 0 ? 0 : Math.PI);
+  const angDiff = Math.abs(wrapZombieAngle(Math.atan2(dy, dx) - heading));
+  return angDiff <= cone.halfAngle;
 }
 
 export const ZOMBIE_WINDUP_DUR = 0.44;
@@ -1232,6 +1302,7 @@ export function applyDamageToZombie(
   if (z.hp <= 0) {
     z.alive = false;
     ctx.raidZombies.delete(z.id);
+    clearZombieBloodGrenadeTaunt(z);
     ambientDoorBashStates.delete(z);
     stalkerPursuitMemories.delete(z);
     bruteInvestigateStates.delete(z);
@@ -1690,7 +1761,7 @@ export function updateWoods(ctx: WoodsSystemContext, dt: number): void {
   // Pre-pass: count already-engaged zombies (ambient + raid actively hunting exposed survivors)
   for (let i = 0; i < ctx.zombies.length; i++) {
     const z = ctx.zombies[i];
-    if (!z.alive) continue;
+    if (!z.alive || getZombieBloodGrenadeTaunt(z)) continue;
     const raidMeta = ctx.raidZombies.get(z.id);
     const engaged = Boolean(
       z.ambushActive ||
@@ -1711,6 +1782,7 @@ export function updateWoods(ctx: WoodsSystemContext, dt: number): void {
     const z = ctx.zombies[i];
     if (!z.alive) {
       ctx.zombieChasePaths.delete(z.id);
+      clearZombieBloodGrenadeTaunt(z);
       stalkerPursuitMemories.delete(z);
       bruteInvestigateStates.delete(z);
       ambientDoorBashStates.delete(z);
@@ -1740,6 +1812,64 @@ export function updateWoods(ctx: WoodsSystemContext, dt: number): void {
       bruteInvestigateStates.delete(z);
       ambientDoorBashStates.delete(z);
       continue;
+    }
+
+    // PRIORITY-1 AI TAUNT: Active Blood Grenade completely overrides ALL player aggro,
+    // door-bashing, raid objectives, and sight/sound AI for Zone 1 zombies within lure radius.
+    const bloodTaunt = getZombieBloodGrenadeTaunt(z);
+    if (bloodTaunt) {
+      bloodTaunt.staleT -= dt;
+      if (bloodTaunt.staleT <= 0) {
+        clearZombieBloodGrenadeTaunt(z);
+      } else {
+        const raidMeta = ctx.raidZombies.get(z.id);
+        const isBruteTaunted = (z.archetype ?? raidMeta?.archetype) === 'brute';
+        const slowMultTaunt = (z.slowT ?? 0) > 0 ? Math.max(0.5, 1 - (z.slowPct ?? 0)) : 1;
+
+        ambientDoorBashStates.delete(z);
+        stalkerPursuitMemories.delete(z);
+        bruteInvestigateStates.delete(z);
+        z.ambushActive = false;
+        z.aggroNoiseT = 0;
+        z.noiseTargetX = undefined;
+        z.noiseTargetY = undefined;
+        z.atkPhase = 'idle';
+        z.atkPhaseT = 0;
+        if (raidMeta) {
+          raidMeta.attackingDoor = false;
+          raidMeta.repathCd = 0;
+          raidMeta.pathIdx = raidMeta.path.length;
+        }
+
+        const tdx = bloodTaunt.x - z.x;
+        const tdy = bloodTaunt.y - z.y;
+        const tdist = Math.hypot(tdx, tdy);
+        if (tdist > 0.5) {
+          z.aimAngle = Math.atan2(tdy, tdx);
+          if (Math.abs(tdx) > 0.5) z.facing = tdx > 0 ? 1 : -1;
+        }
+
+        if ((z.bearTrapRootT ?? 0) <= 0) {
+          const clusterStopDist = Math.min(18, Math.max(12, z.radius + 3));
+          if (tdist > clusterStopDist) {
+            const baseTauntSpd = isBruteTaunted
+              ? Math.max(z.speed * 1.15, 72)
+              : Math.max(
+                  z.speed,
+                  Math.round(Config.ZOMBIE_ARCHETYPES.stalker.sprintSpd * ctx.zombieScaling.spdMult),
+                );
+            const tauntSpd = baseTauntSpd * slowMultTaunt;
+            const stepCapSpd =
+              dt > 0 ? Math.min(tauntSpd, Math.max(24, (tdist - (clusterStopDist - 2)) / dt)) : tauntSpd;
+            moveZombieTowardPoint(ctx, z, bloodTaunt.x, bloodTaunt.y, stepCapSpd, dt, true);
+            z.walkPhase += dt * (isBruteTaunted ? 7.0 : 11.2);
+          } else {
+            ctx.zombieChasePaths.delete(z.id);
+            z.walkPhase += dt * (isBruteTaunted ? 3.8 : 5.4);
+          }
+        }
+        continue;
+      }
     }
 
     const raid = ctx.raidZombies.get(z.id);
@@ -1796,6 +1926,7 @@ export function updateWoods(ctx: WoodsSystemContext, dt: number): void {
         for (let si = 0; si < survCount; si++) {
           const sv = ctx.survivors[si];
           if (!sv.alive || ctx.isSurvivorProtectedFromPoint(sv, z.x, z.y)) continue;
+          if (!isBrute && !isPointInStalkerVisionCone(z, sv.x, sv.y, sv.radius)) continue;
           if (Math.hypot(sv.x - z.x, sv.y - z.y) <= hitReach) {
             exposedNearby = sv;
             break;
@@ -1889,16 +2020,11 @@ export function updateWoods(ctx: WoodsSystemContext, dt: number): void {
       z.noiseTargetX = undefined;
       z.noiseTargetY = undefined;
 
-      const sightRange = z.sightRange ?? Config.ZOMBIE_ARCHETYPES.stalker.sightRange;
-      const effectiveSightRange = z.ambushActive ? sightRange * 1.18 : sightRange;
-      const baseHalfAng = z.visionHalfAngle ?? Config.ZOMBIE_ARCHETYPES.stalker.visionHalfAngle;
-      const coneHalfAng = z.ambushActive ? Math.min(1.05, baseHalfAng * 1.32) : baseHalfAng;
-      const bodyBump = Config.ZOMBIE_ARCHETYPES.stalker.bodyBumpRange;
-      const heading = z.aimAngle ?? (z.facing >= 0 ? 0 : Math.PI);
+      const cone = getStalkerVisionCone(z);
 
       let target: Survivor | null = null;
       let targetIdx = -1;
-      let bestDist = effectiveSightRange;
+      let bestDist = cone.range;
 
       for (let si = 0; si < survCount; si++) {
         const s = ctx.survivors[si];
@@ -1915,10 +2041,8 @@ export function updateWoods(ctx: WoodsSystemContext, dt: number): void {
           continue;
         }
 
-        // Directional vision cone check (plus tight 34px physical body-bump if touched from behind)
-        const angToTarget = Math.atan2(dy, dx);
-        const angDiff = Math.abs(wrapZombieAngle(angToTarget - heading));
-        if (angDiff > coneHalfAng && d > bodyBump) continue;
+        // Exact 1:1 check against the rendered green vision cone (or direct body collision only)
+        if (!isPointInStalkerVisionCone(z, s.x, s.y, s.radius)) continue;
 
         // Strict Line-of-Sight: trees, walls, and closed doors block Stalker vision!
         if (!ctx.nav.hasLineOfSight(z.x, z.y, s.x, s.y, ctx.rooms)) continue;
@@ -2648,7 +2772,11 @@ export function updateRaidZombie(
     const sdx = s.x - z.x;
     const sdy = s.y - z.y;
     const hitReach = isBrute ? 44 : 38;
-    if (sdx * sdx + sdy * sdy <= hitReach * hitReach && !ctx.isSurvivorProtectedFromPoint(s, z.x, z.y)) {
+    if (
+      sdx * sdx + sdy * sdy <= hitReach * hitReach &&
+      !ctx.isSurvivorProtectedFromPoint(s, z.x, z.y) &&
+      (isBrute || isPointInStalkerVisionCone(z, s.x, s.y, s.radius))
+    ) {
       z.aimAngle = Math.atan2(sdy, sdx);
       z.facing = sdx >= 0 ? 1 : -1;
       if (z.atkCd <= 0) {
@@ -2673,16 +2801,11 @@ export function updateRaidZombie(
     z.noiseTargetY = undefined;
 
     const wasChasing = Boolean(z.ambushActive);
-    const sightRange = z.sightRange ?? Config.ZOMBIE_ARCHETYPES.stalker.sightRange;
-    const effectiveSightRange = wasChasing ? sightRange * 1.18 : sightRange;
-    const baseHalfAng = z.visionHalfAngle ?? Config.ZOMBIE_ARCHETYPES.stalker.visionHalfAngle;
-    const coneHalfAng = wasChasing ? Math.min(1.05, baseHalfAng * 1.32) : baseHalfAng;
-    const bodyBump = Config.ZOMBIE_ARCHETYPES.stalker.bodyBumpRange;
-    const heading = z.aimAngle ?? (z.facing >= 0 ? 0 : Math.PI);
+    const cone = getStalkerVisionCone(z);
 
     let spottedTarget: Survivor | null = null;
     let spottedIdx = -1;
-    let bestDist = effectiveSightRange;
+    let bestDist = cone.range;
 
     for (let si = 0; si < ctx.survivors.length; si++) {
       const s = ctx.survivors[si];
@@ -2696,8 +2819,7 @@ export function updateRaidZombie(
       if (!wasChasing && survAggroCounts[si] >= Config.WOODS_MAX_SIMULTANEOUS_AGGRO) {
         continue;
       }
-      const angDiff = Math.abs(wrapZombieAngle(Math.atan2(dy, dx) - heading));
-      if (angDiff > coneHalfAng && d > bodyBump) continue;
+      if (!isPointInStalkerVisionCone(z, s.x, s.y, s.radius)) continue;
       if (!ctx.nav.hasLineOfSight(z.x, z.y, s.x, s.y, ctx.rooms)) continue;
 
       bestDist = d;

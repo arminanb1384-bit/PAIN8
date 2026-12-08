@@ -137,6 +137,93 @@ export const BM_BLOOD_GRENADE_LURE_RADIUS = 340;
 export const BM_BLOOD_GRENADE_BLAST_RADIUS = 155;
 export const BM_BLOOD_GRENADE_BLAST_DMG = 260;
 
+export interface BloodGrenadeTaunt {
+  readonly grenadeId: number;
+  x: number;
+  y: number;
+  lureRadius: number;
+  remainingT: number;
+  staleT: number;
+}
+
+const BLOOD_GRENADE_TAUNT_STALE_SEC = 0.25;
+const zombieBloodGrenadeTaunts = new WeakMap<WoodlandZombie, BloodGrenadeTaunt>();
+
+export function getZombieBloodGrenadeTaunt(z: WoodlandZombie): BloodGrenadeTaunt | null {
+  const taunt = zombieBloodGrenadeTaunts.get(z);
+  if (!taunt || taunt.staleT <= 0) {
+    if (taunt) zombieBloodGrenadeTaunts.delete(z);
+    return null;
+  }
+  return taunt;
+}
+
+export function clearZombieBloodGrenadeTaunt(z: WoodlandZombie): void {
+  zombieBloodGrenadeTaunts.delete(z);
+}
+
+export function syncBloodGrenadeTaunts(
+  activeBloodGrenades: readonly ActiveBloodGrenade[] | undefined,
+  zombies: readonly WoodlandZombie[] | undefined,
+): void {
+  if (!zombies || zombies.length === 0) return;
+
+  for (let zi = 0; zi < zombies.length; zi++) {
+    const z = zombies[zi];
+    if (!z.alive || z.hp <= 0) {
+      zombieBloodGrenadeTaunts.delete(z);
+      continue;
+    }
+
+    let bestG: ActiveBloodGrenade | null = null;
+    let bestDistSq = Infinity;
+    if (activeBloodGrenades && activeBloodGrenades.length > 0) {
+      for (let gi = 0; gi < activeBloodGrenades.length; gi++) {
+        const g = activeBloodGrenades[gi];
+        if (!g.landed || g.lureT <= 0) continue;
+        const dx = g.x - z.x;
+        const dy = g.y - z.y;
+        const dSq = dx * dx + dy * dy;
+        if (dSq <= g.lureRadius * g.lureRadius && dSq < bestDistSq) {
+          bestDistSq = dSq;
+          bestG = g;
+        }
+      }
+    }
+
+    if (bestG) {
+      const existing = zombieBloodGrenadeTaunts.get(z);
+      if (existing && existing.grenadeId === bestG.id) {
+        existing.x = bestG.x;
+        existing.y = bestG.y;
+        existing.lureRadius = bestG.lureRadius;
+        existing.remainingT = bestG.lureT;
+        existing.staleT = BLOOD_GRENADE_TAUNT_STALE_SEC;
+      } else {
+        zombieBloodGrenadeTaunts.set(z, {
+          grenadeId: bestG.id,
+          x: bestG.x,
+          y: bestG.y,
+          lureRadius: bestG.lureRadius,
+          remainingT: bestG.lureT,
+          staleT: BLOOD_GRENADE_TAUNT_STALE_SEC,
+        });
+      }
+      // Immediately drop player aggro & interrupt any attack windup on the same tick
+      z.ambushActive = false;
+      z.aggroNoiseT = 0;
+      z.noiseTargetX = undefined;
+      z.noiseTargetY = undefined;
+      if (z.atkPhase && z.atkPhase !== 'idle') {
+        z.atkPhase = 'idle';
+        z.atkPhaseT = 0;
+      }
+    } else {
+      zombieBloodGrenadeTaunts.delete(z);
+    }
+  }
+}
+
 export const BM_BEAR_TRAP_ROOT_DUR = 3.5;
 export const BM_BEAR_TRAP_VULN_MULT = 1.35;
 
@@ -1221,7 +1308,7 @@ export function isPointInFlareLight(
  * - Flare 18s light zones, All-Seeing Pulse 12s timer, Sound Decoy 10s acoustic pulse
  */
 export function updateBlackMarketConsumables(dt: number, hooks: BlackMarketHooks): void {
-  // 1. Blood Grenades (arc flight -> 5s zombie lure -> 260 AoE detonation)
+  // 1. Blood Grenades (arc flight -> 5s Priority-1 zombie AI taunt -> 260 AoE detonation)
   if (hooks.activeBloodGrenades) {
     for (let i = hooks.activeBloodGrenades.length - 1; i >= 0; i--) {
       const g = hooks.activeBloodGrenades[i];
@@ -1244,7 +1331,7 @@ export function updateBlackMarketConsumables(dt: number, hooks: BlackMarketHooks
             col: '#ef4444',
             a: 0.88,
           });
-          hooks.emitNoiseRipple?.(g.x, g.y, g.lureRadius, '#ef4444', g.ownerId);
+          hooks.emitNoiseRipple?.(g.x, g.y, g.lureRadius, '#ef4444', 'decoy');
         }
         continue;
       }
@@ -1261,34 +1348,7 @@ export function updateBlackMarketConsumables(dt: number, hooks: BlackMarketHooks
           col: '#ef4444',
           a: 0.65,
         });
-        hooks.emitNoiseRipple?.(g.x, g.y, g.lureRadius, '#ef4444', g.ownerId);
-      }
-
-      // Draw ALL nearby living zombies toward the Blood Grenade for 5s
-      if (hooks.zombies) {
-        for (let zi = 0; zi < hooks.zombies.length; zi++) {
-          const z = hooks.zombies[zi];
-          if (!z.alive || z.hp <= 0) continue;
-          const dx = g.x - z.x;
-          const dy = g.y - z.y;
-          const dist = Math.hypot(dx, dy);
-          if (dist > g.lureRadius) continue;
-          z.aggroNoiseT = Math.max(z.aggroNoiseT ?? 0, 1.2);
-          z.noiseTargetX = g.x;
-          z.noiseTargetY = g.y;
-          if (dist > 16 && (z.stunT ?? 0) <= 0 && (z.bearTrapRootT ?? 0) <= 0) {
-            const pullStep = Math.min(dist - 14, Math.max(48, z.speed) * 0.9 * dt);
-            const nx = (dx / dist) * pullStep;
-            const ny = (dy / dist) * pullStep;
-            if (hooks.nav) {
-              hooks.nav.moveWithCollision(z, nx, ny, hooks.rooms as Room[], true);
-            } else {
-              z.x += nx;
-              z.y += ny;
-            }
-            if (Math.abs(nx) > 0.1) z.facing = nx > 0 ? 1 : -1;
-          }
-        }
+        hooks.emitNoiseRipple?.(g.x, g.y, g.lureRadius, '#ef4444', 'decoy');
       }
 
       if (g.lureT <= 0) {
@@ -1347,6 +1407,8 @@ export function updateBlackMarketConsumables(dt: number, hooks: BlackMarketHooks
       }
     }
   }
+  // Sync Priority-1 Blood Grenade AI taunt across all living Zone 1 zombies (no conflicting artificial pull)
+  syncBloodGrenadeTaunts(hooks.activeBloodGrenades, hooks.zombies);
 
   // 2. Cursed Bear Traps (arm -> snap Boss or Zombie for 3.5s root & +35% damage taken!)
   if (hooks.activeBearTraps) {

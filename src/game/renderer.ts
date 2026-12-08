@@ -1,4 +1,5 @@
 import { AssetManager } from './assets';
+import { getZombieBloodGrenadeTaunt } from './blackMarket';
 import { Config } from './config';
 import { GameEngine, SHRINE_LIGHT_RADIUS } from './engine';
 import { GridNav } from './nav';
@@ -10,6 +11,7 @@ import {
   isCircleInFrustum, isRectInFrustum, type CameraFrustum,
 } from './rendererVfx';
 import { WorldTerrainCache } from './rendererWorld';
+import { getStalkerVisionCone } from './woodsSystem';
 import { computeDuskNightFactor } from './worldGeometry';
 import type { BuildingKind, CameraState, ForestShrine, JoystickState, Monster, Room, Survivor, Vec2 } from './types';
 import { accountStorageService } from '../services/accountStorage';
@@ -1007,10 +1009,12 @@ export class Renderer25D {
     const pulse = 0.5 + 0.5 * Math.sin(t * 10);
     const pSurv = this.engine.getPlayerSurvivor();
 
+    const rooms = this.engine.rooms;
+    const nav = this.nav;
+
     for (let i = 0; i < zombies.length; i++) {
       const z = zombies[i];
-      if (!z.alive || !isCircleInFrustum(z.x, z.y, z.radius + 58, f)) continue;
-      if (!this.isEntityInClearVision(z.x, z.y, pSurv)) continue;
+      if (!z.alive) continue;
       const raid = raidMap.get(z.id);
       const isRaid = Boolean(raid);
       const isBrute = (z.archetype ?? raid?.archetype) === 'brute';
@@ -1022,38 +1026,52 @@ export class Renderer25D {
       const isWindup = z.atkPhase === 'windup';
       const isStrike = z.atkPhase === 'strike';
       const isStunned = (z.stunT ?? 0) > 0;
+      const isBloodTaunted = Boolean(getZombieBloodGrenadeTaunt(z));
       const windupDur = Math.max(0.08, z.atkWindupDur ?? (isBrute ? 0.64 : 0.3));
       const windupP = isWindup ? 1 - Math.max(0, Math.min(1, (z.atkPhaseT ?? 0) / windupDur)) : 0;
       const heading = isWindup || isStrike ? (z.atkHeading ?? z.aimAngle ?? (z.facing >= 0 ? 0 : Math.PI)) : (z.aimAngle ?? (z.facing >= 0 ? 0 : Math.PI));
 
-      // 0. Asymmetric Sense Visual Cues inside Clear Vision Halo:
-      //    - Stalker (DEAF, Sight-Only): readable directional lime-yellow vision cone beam ahead
-      //    - Brute (BLIND, Sound-Only): pulsing concentric acoustic listening arcs around head
-      if (!isBrute && !isRaid && !isWindup && !isStunned) {
-        const coneR = z.ambushActive ? 105 : 82;
-        const halfSpread = z.visionHalfAngle ?? 0.66;
-        ctx.save();
-        ctx.translate(z.x, z.y);
-        ctx.fillStyle = z.ambushActive
-          ? 'rgba(250, 204, 21, 0.14)'
-          : 'rgba(190, 242, 100, 0.08)';
-        ctx.beginPath();
-        ctx.moveTo(0, 0);
-        ctx.arc(0, 0, coneR, heading - halfSpread, heading + halfSpread);
-        ctx.closePath();
-        ctx.fill();
+      // 0a. Exact 1:1 Stalker & Emerald Stalker Green Sight Cone (shared getStalkerVisionCone + LOS ray-clip).
+      // Drawn before body clear-vision culling so a cone reaching into the player's lantern halo is always visible;
+      // hidden while Blood Grenade taunted (since taunted zombies cannot spot the player).
+      if (!isBrute && !isWindup && !isStunned && !isBloodTaunted && !raid?.attackingDoor) {
+        const cone = getStalkerVisionCone(z);
+        if (isCircleInFrustum(z.x, z.y, cone.range + 12, f)) {
+          const rays = 14;
+          const startAng = heading - cone.halfAngle;
+          const spanAng = cone.halfAngle * 2;
+          ctx.save();
+          ctx.beginPath();
+          ctx.moveTo(z.x, z.y);
+          for (let ri = 0; ri <= rays; ri++) {
+            const a = startAng + (ri / rays) * spanAng;
+            const d = nav.castVisionRay(z.x, z.y, a, cone.range, rooms);
+            ctx.lineTo(z.x + Math.cos(a) * d, z.y + Math.sin(a) * d);
+          }
+          ctx.closePath();
+          ctx.fillStyle = z.ambushActive
+            ? 'rgba(250, 204, 21, 0.14)'
+            : isEmerald
+              ? 'rgba(52, 211, 153, 0.11)'
+              : 'rgba(190, 242, 100, 0.09)';
+          ctx.fill();
 
-        ctx.strokeStyle = z.ambushActive
-          ? 'rgba(253, 224, 71, 0.42)'
-          : 'rgba(163, 230, 53, 0.24)';
-        ctx.lineWidth = z.ambushActive ? 1.4 : 1.0;
-        ctx.beginPath();
-        ctx.moveTo(0, 0);
-        ctx.arc(0, 0, coneR, heading - halfSpread, heading + halfSpread);
-        ctx.closePath();
-        ctx.stroke();
-        ctx.restore();
-      } else if (isBrute && !isStunned) {
+          ctx.strokeStyle = z.ambushActive
+            ? 'rgba(253, 224, 71, 0.42)'
+            : isEmerald
+              ? 'rgba(16, 185, 129, 0.34)'
+              : 'rgba(163, 230, 53, 0.28)';
+          ctx.lineWidth = z.ambushActive ? 1.4 : 1.05;
+          ctx.stroke();
+          ctx.restore();
+        }
+      }
+
+      if (!isCircleInFrustum(z.x, z.y, z.radius + 58, f)) continue;
+      if (!this.isEntityInClearVision(z.x, z.y, pSurv)) continue;
+
+      // 0b. Brute (BLIND, Sound-Only): pulsing concentric acoustic listening arcs around head
+      if (isBrute && !isStunned) {
         const listeningActive = (z.aggroNoiseT ?? 0) > 0 || (z.heardRippleT ?? 0) > 0;
         const wavePhase = (t * (listeningActive ? 2.4 : 1.15) + z.id * 0.37) % 1;
         const waveR1 = r + 6 + wavePhase * (listeningActive ? 24 : 14);

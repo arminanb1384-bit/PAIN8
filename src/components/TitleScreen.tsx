@@ -20,6 +20,9 @@ import {
   getXpForNextLevel,
   type PlayerProfile,
 } from '../services/accountStorage';
+import { getUiSettings } from '../services/uiSettings';
+import { HudSettingsModal } from './HudSettingsModal';
+import { MatchLogsModal } from './MatchLogsModal';
 import {
   EmeraldGeomIcon,
   KeyGeomIcon,
@@ -29,6 +32,43 @@ import {
 } from './MainMenuShopTabs';
 
 const SANDBOX_LEVEL_PRESETS = [1, 4, 5, 10, 20, 30] as const;
+
+function GearGeomIcon({ className = 'w-3 h-3' }: { className?: string }) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2.1"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      className={className}
+      aria-hidden="true"
+    >
+      <circle cx="12" cy="12" r="3" />
+      <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z" />
+    </svg>
+  );
+}
+
+function LogsGeomIcon({ className = 'w-3 h-3' }: { className?: string }) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2.1"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      className={className}
+      aria-hidden="true"
+    >
+      <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20" />
+      <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z" />
+      <path d="M8 7h8M8 11h8M8 15h5" />
+    </svg>
+  );
+}
 
 function WrenchGeomIcon({ className = 'w-3 h-3' }: { className?: string }) {
   return (
@@ -76,8 +116,12 @@ export function TitleScreen({ onPlay }: TitleScreenProps) {
   const [mapNotice, setMapNotice] = useState<string | null>(null);
   const [sandboxOpen, setSandboxOpen] = useState(false);
   const [missionsOpen, setMissionsOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [logsOpen, setLogsOpen] = useState(false);
   const [missionsOpenedToday, setMissionsOpenedToday] = useState(false);
   const [missionNotice, setMissionNotice] = useState<string | null>(null);
+  const [confirmAccountReset, setConfirmAccountReset] = useState(false);
+  const [resetDoneNotice, setResetDoneNotice] = useState(false);
 
   const syncStateFromStorage = useCallback((nextProfile?: PlayerProfile) => {
     setProfile(nextProfile ?? accountStorageService.getProfile());
@@ -85,22 +129,37 @@ export function TitleScreen({ onPlay }: TitleScreenProps) {
   }, []);
 
   useEffect(() => {
+    getUiSettings();
     syncStateFromStorage();
   }, [syncStateFromStorage]);
 
   useEffect(() => {
-    if (!sandboxOpen && !missionsOpen) return;
+    if (!confirmAccountReset) return;
+    const t = window.setTimeout(() => setConfirmAccountReset(false), 3500);
+    return () => window.clearTimeout(t);
+  }, [confirmAccountReset]);
+
+  useEffect(() => {
+    if (!resetDoneNotice) return;
+    const t = window.setTimeout(() => setResetDoneNotice(false), 2600);
+    return () => window.clearTimeout(t);
+  }, [resetDoneNotice]);
+
+  useEffect(() => {
+    if (!sandboxOpen && !missionsOpen && !settingsOpen && !logsOpen) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.code === 'Escape') {
         e.preventDefault();
         e.stopPropagation();
         setSandboxOpen(false);
         setMissionsOpen(false);
+        setSettingsOpen(false);
+        setLogsOpen(false);
       }
     };
     window.addEventListener('keydown', onKeyDown, true);
     return () => window.removeEventListener('keydown', onKeyDown, true);
-  }, [sandboxOpen, missionsOpen]);
+  }, [sandboxOpen, missionsOpen, settingsOpen, logsOpen]);
 
   const xpRequired = getXpForNextLevel(profile.level);
   const xpPct = Math.min(100, Math.round((profile.xp / Math.max(1, xpRequired)) * 100));
@@ -155,9 +214,17 @@ export function TitleScreen({ onPlay }: TitleScreenProps) {
   );
 
   const handleResetSandbox = useCallback(() => {
-    const updated = accountStorageService.resetSandboxProfile();
+    if (!confirmAccountReset) {
+      setConfirmAccountReset(true);
+      return;
+    }
+    const updated = accountStorageService.resetAccountProgress();
+    setConfirmAccountReset(false);
+    setResetDoneNotice(true);
+    setMissionNotice(null);
+    setMapNotice(null);
     syncStateFromStorage(updated);
-  }, [syncStateFromStorage]);
+  }, [confirmAccountReset, syncStateFromStorage]);
 
   const handleToggleBloodOffering = useCallback(() => {
     const current = accountStorageService.getProfile();
@@ -273,15 +340,15 @@ export function TitleScreen({ onPlay }: TitleScreenProps) {
           </div>
         </div>
 
-        {/* Account Level XP Bar + Daily Missions + Playtest Sandbox Toggle */}
-        <div className="mt-1.5 flex items-center gap-1.5">
-          <div className="flex-1 h-1.5 rounded-full bg-slate-800 overflow-hidden">
+        {/* Account Level XP Bar + Daily Missions + Playtest Sandbox + Logs + HUD Settings */}
+        <div className="mt-1.5 flex items-center gap-1 min-w-0">
+          <div className="flex-1 min-w-[24px] h-1.5 rounded-full bg-slate-800 overflow-hidden">
             <div
               className="h-full bg-sky-400 transition-[width] duration-200"
               style={{ width: `${Math.max(4, xpPct)}%` }}
             />
           </div>
-          <span className="text-[10px] font-mono-num text-slate-400 shrink-0 whitespace-nowrap">
+          <span className="text-[9.5px] font-mono-num text-slate-400 shrink-0 whitespace-nowrap mr-0.5">
             {profile.xp}/{xpRequired} XP
           </span>
           <button
@@ -289,7 +356,7 @@ export function TitleScreen({ onPlay }: TitleScreenProps) {
             data-testid="daily-missions-btn"
             aria-label="Open Daily Missions"
             onClick={handleOpenMissions}
-            className="relative shrink-0 inline-flex items-center gap-1 px-2 py-0.5 rounded-md border bg-[#101829] border-amber-400/40 text-amber-200 hover:border-amber-300 hover:text-white text-[10px] font-extrabold tracking-wider uppercase transition-colors cursor-pointer whitespace-nowrap"
+            className="relative shrink-0 inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md border bg-[#101829] border-amber-400/40 text-amber-200 hover:border-amber-300 hover:text-white text-[9.5px] font-extrabold tracking-wider uppercase transition-colors cursor-pointer whitespace-nowrap"
           >
             <MissionsGeomIcon className="w-2.5 h-2.5" />
             <span>DAILY</span>
@@ -311,7 +378,7 @@ export function TitleScreen({ onPlay }: TitleScreenProps) {
             aria-label="Open Playtest Sandbox"
             aria-expanded={sandboxOpen}
             onClick={() => setSandboxOpen((prev) => !prev)}
-            className={`shrink-0 inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[10px] font-extrabold tracking-wider uppercase transition-colors cursor-pointer whitespace-nowrap ${
+            className={`shrink-0 inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md border text-[9.5px] font-extrabold tracking-wider uppercase transition-colors cursor-pointer whitespace-nowrap ${
               sandboxOpen
                 ? 'bg-sky-500/20 border-sky-400/70 text-sky-200'
                 : 'bg-[#101829] border-white/15 text-slate-300 hover:border-sky-400/50 hover:text-white'
@@ -319,6 +386,36 @@ export function TitleScreen({ onPlay }: TitleScreenProps) {
           >
             <WrenchGeomIcon className="w-2.5 h-2.5" />
             <span>TEST</span>
+          </button>
+          <button
+            type="button"
+            data-testid="match-logs-btn"
+            aria-label="Open Playtest Match Logs"
+            aria-expanded={logsOpen}
+            onClick={() => setLogsOpen(true)}
+            className={`shrink-0 inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md border text-[9.5px] font-extrabold tracking-wider uppercase transition-colors cursor-pointer whitespace-nowrap ${
+              logsOpen
+                ? 'bg-emerald-500/20 border-emerald-400/70 text-emerald-200'
+                : 'bg-[#101829] border-emerald-400/35 text-emerald-200 hover:border-emerald-300 hover:text-white'
+            }`}
+          >
+            <LogsGeomIcon className="w-2.5 h-2.5" />
+            <span>LOGS</span>
+          </button>
+          <button
+            type="button"
+            data-testid="hud-settings-btn"
+            aria-label="Open HUD Settings"
+            title="HUD Settings"
+            aria-expanded={settingsOpen}
+            onClick={() => setSettingsOpen(true)}
+            className={`shrink-0 inline-flex items-center justify-center px-1.5 py-0.5 rounded-md border text-[9.5px] font-extrabold transition-colors cursor-pointer whitespace-nowrap ${
+              settingsOpen
+                ? 'bg-sky-500/20 border-sky-400/70 text-sky-200'
+                : 'bg-[#101829] border-white/15 text-slate-300 hover:border-sky-400/50 hover:text-white'
+            }`}
+          >
+            <GearGeomIcon className="w-3 h-3" />
           </button>
         </div>
       </header>
@@ -875,27 +972,53 @@ export function TitleScreen({ onPlay }: TitleScreenProps) {
               ))}
             </section>
 
-            {/* Footer Controls */}
-            <div className="flex items-center justify-between gap-2">
-              <button
-                type="button"
-                data-testid="sandbox-reset-lv1"
-                onClick={handleResetSandbox}
-                className="min-h-[34px] px-3 rounded-lg bg-rose-950/70 border border-rose-500/40 text-[11px] font-extrabold text-rose-200 hover:bg-rose-900/70 cursor-pointer active:scale-95 transition-transform"
-              >
-                Reset to Lv.1
-              </button>
-              <button
-                type="button"
-                onClick={() => setSandboxOpen(false)}
-                className="min-h-[34px] px-4 rounded-lg bg-slate-800 hover:bg-slate-700 border border-white/10 text-[11px] font-extrabold text-white cursor-pointer active:scale-95 transition-transform"
-              >
-                Done
-              </button>
-            </div>
+            {/* Safe Account Reset Section + Footer Controls */}
+            <section className="rounded-xl bg-[#16090f] border border-rose-500/35 p-2.5 flex flex-col gap-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <button
+                  type="button"
+                  data-testid="sandbox-reset-lv1"
+                  onClick={handleResetSandbox}
+                  className={`flex-1 min-h-[36px] px-3 rounded-lg border text-[11px] font-black tracking-wide uppercase cursor-pointer active:scale-95 transition-colors ${
+                    confirmAccountReset
+                      ? 'bg-rose-600 border-rose-300 text-white shadow-[0_0_16px_rgba(244,63,94,0.45)]'
+                      : 'bg-rose-950/85 hover:bg-rose-900/85 border-rose-500/60 text-rose-100'
+                  }`}
+                >
+                  {confirmAccountReset
+                    ? 'Tap again to confirm reset'
+                    : 'Reset Account (Keep Logs)'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setConfirmAccountReset(false);
+                    setSandboxOpen(false);
+                  }}
+                  className="shrink-0 min-h-[36px] px-3.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-white/12 text-[11px] font-extrabold text-white cursor-pointer active:scale-95 transition-transform"
+                >
+                  Done
+                </button>
+              </div>
+              <p className="text-[9.5px] font-semibold text-slate-400 leading-snug text-center">
+                {resetDoneNotice ? (
+                  <span className="text-emerald-300 font-bold">
+                    Account reset to Lv.1! Match Logs &amp; HUD settings preserved.
+                  </span>
+                ) : (
+                  'Match Logs & HUD settings will NOT be deleted'
+                )}
+              </p>
+            </section>
           </div>
         </div>
       )}
+
+      {/* HUD Button Size Customizer Modal */}
+      {settingsOpen && <HudSettingsModal onClose={() => setSettingsOpen(false)} />}
+
+      {/* Playtest Match Logs & Copyable Report Modal */}
+      {logsOpen && <MatchLogsModal onClose={() => setLogsOpen(false)} />}
     </div>
   );
 }

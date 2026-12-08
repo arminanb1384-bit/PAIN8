@@ -63,6 +63,12 @@
 - `GameHud.tsx`: Top HUD bar, player HP bar, notification stack, wake-up button, and bottom quick-action dock.
 - `BottomContextDrawer.tsx`: Memoized contextual room/slot/bed/door/Black-Market drawer panel (`React.memo`).
 - `CombatControlsCluster.tsx`: Memoized lower-left combat cluster (`React.memo`: Auto/Manual toggle, Dodge dash, Manual Fire).
+- `HudSettingsModal.tsx`: Title-menu HUD button size customizer modal with live 1:1 full-width thumb preview.
+- `MatchLogsModal.tsx`: Playtest match log viewer with selective delete, clear confirmation, and 1-click copyable balance report.
+
+### `src/services/`
+- `uiSettings.ts`: Dedicated `localStorage` (`yna_ui_settings_v1`) persistence and `--hud-btn-scale` CSS custom property manager.
+- `matchLogger.ts`: Isolated `localStorage` (`yna_match_logs_v1`, max 50 runs) match telemetry recorder and AI-friendly report formatter.
 
 ## 4. Mandatory Agent Hygiene Rule
 Before editing any feature, **read `GAME_SPEC.md` and `learnings.md`**. Whenever a non-trivial bug is diagnosed and fixed, **append a concise 2-line root-cause entry to `learnings.md`** so future chats never repeat the mistake.

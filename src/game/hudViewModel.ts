@@ -61,7 +61,121 @@ export interface SurvivorWeaponHudMeta {
   bmAccountUnlocked: boolean;
 }
 
+export interface SurvivorRoomHudMeta {
+  isInsideOwnRoom: boolean;
+  isOwnRoomDoorBroken: boolean;
+  emptySlotIdx: number | null;
+  builtSlotCount: number;
+  unlockedSlotCount: number;
+  totalSlotCount: number;
+  doorUpgradeEmeraldCost: number;
+}
+
 const SURVIVOR_WEAPON_META_MAP = new WeakMap<SurvivorHudData, SurvivorWeaponHudMeta>();
+const SURVIVOR_ROOM_META_MAP = new WeakMap<SurvivorHudData, SurvivorRoomHudMeta>();
+
+export function isPointInsideRoomBounds(
+  x: number,
+  y: number,
+  room: Room | null | undefined,
+): boolean {
+  if (!room) return false;
+  return (
+    x >= room.x + 6 &&
+    x <= room.x + room.w - 6 &&
+    y >= room.y + 6 &&
+    y <= room.y + room.h - 6
+  );
+}
+
+export function getSurvivorRoomHudMeta(
+  surv: SurvivorHudData | null | undefined,
+): SurvivorRoomHudMeta {
+  if (!surv) {
+    return {
+      isInsideOwnRoom: false,
+      isOwnRoomDoorBroken: false,
+      emptySlotIdx: null,
+      builtSlotCount: 0,
+      unlockedSlotCount: 0,
+      totalSlotCount: 0,
+      doorUpgradeEmeraldCost: 0,
+    };
+  }
+  const cached = SURVIVOR_ROOM_META_MAP.get(surv);
+  if (cached) return cached;
+  return {
+    isInsideOwnRoom: Boolean(surv.alive && surv.roomId !== null && surv.inOwnRoom),
+    isOwnRoomDoorBroken: Boolean(surv.doorBroken),
+    emptySlotIdx: null,
+    builtSlotCount: 0,
+    unlockedSlotCount: 0,
+    totalSlotCount: 0,
+    doorUpgradeEmeraldCost: 0,
+  };
+}
+
+export function buildQuickBuildSlotDrawer(
+  surv: SurvivorHudData,
+  slotIdx: number,
+): DrawerViewModel {
+  return {
+    title: `Build Structure (Slot ${slotIdx + 1})`,
+    layout: 'build5',
+    items: [
+      {
+        id: 'build-printer',
+        title: 'Money Printer',
+        subtitle: `+$${Config.PRINTERS[0].inc}/s passive cash`,
+        costLabel: `$${Config.PRINTERS[0].cost}`,
+        enabled: surv.cash >= Config.PRINTERS[0].cost,
+        command: { type: 'buyOrUpgrade', target: 'buildSlot', slotIdx, kind: 'printer' },
+        icon: 'printer',
+        previewKind: 'printer',
+      },
+      {
+        id: 'build-turret',
+        title: 'Auto Turret',
+        subtitle: `${Config.TURRETS[0].dps} DPS auto-fire`,
+        costLabel: `$${Config.TURRETS[0].cost}`,
+        enabled: surv.cash >= Config.TURRETS[0].cost,
+        command: { type: 'buyOrUpgrade', target: 'buildSlot', slotIdx, kind: 'turret' },
+        icon: 'turret',
+        previewKind: 'turret',
+      },
+      {
+        id: 'build-frost',
+        title: 'Frost Coil',
+        subtitle: `Slows Monster ${Math.round(Config.FROST_COILS[0].slow * 100)}%`,
+        costLabel: `$${Config.FROST_COILS[0].cost}`,
+        enabled: surv.cash >= Config.FROST_COILS[0].cost,
+        command: { type: 'buyOrUpgrade', target: 'buildSlot', slotIdx, kind: 'frost' },
+        icon: 'frost',
+        previewKind: 'frost',
+      },
+      {
+        id: 'build-drone',
+        title: 'Repair Drone',
+        subtitle: 'Auto-heals Door',
+        costLabel: `$${Config.REPAIR_DRONES[0].cost}`,
+        enabled: surv.cash >= Config.REPAIR_DRONES[0].cost,
+        command: { type: 'buyOrUpgrade', target: 'buildSlot', slotIdx, kind: 'drone' },
+        icon: 'drone',
+        previewKind: 'drone',
+      },
+      {
+        id: 'build-overclock',
+        title: 'Overclock Node',
+        subtitle: `+${Math.round(Config.OVERCLOCK_NODES[0].boost * 100)}% adjacent boost`,
+        costLabel: `$${Config.OVERCLOCK_NODES[0].cost}`,
+        enabled: surv.cash >= Config.OVERCLOCK_NODES[0].cost,
+        command: { type: 'buyOrUpgrade', target: 'buildSlot', slotIdx, kind: 'overclock' },
+        icon: 'overclock',
+        previewKind: 'overclock',
+      },
+    ],
+  };
+}
 
 export function getSurvivorWeaponHudMeta(
   surv: SurvivorHudData | null | undefined,
@@ -766,6 +880,30 @@ export function getHudSnapshot(
 
   let survivorHud: SurvivorHudData | null = null;
   if (pSurv) {
+    const isInsideOwnRoom = Boolean(
+      pSurv.alive &&
+        room &&
+        (isPointInsideRoomBounds(pSurv.x, pSurv.y, room) || ctx.inOwnRoom(pSurv)),
+    );
+    const isOwnRoomDoorBroken = Boolean(room && room.doorBroken);
+    let emptySlotIdx: number | null = null;
+    let builtSlotCount = 0;
+    let unlockedSlotCount = 0;
+    const totalSlotCount = room ? room.slots.length : 0;
+    if (room) {
+      for (let i = 0; i < room.slots.length; i++) {
+        const sl = room.slots[i];
+        if (!sl.locked) {
+          unlockedSlotCount++;
+          if (sl.building) {
+            builtSlotCount++;
+          } else if (emptySlotIdx === null) {
+            emptySlotIdx = i;
+          }
+        }
+      }
+    }
+
     const rawSlots: [WeaponId, WeaponId | null] = pSurv.weaponSlots
       ? [pSurv.weaponSlots[0], pSurv.weaponSlots[1]]
       : [pSurv.gunLv > 0 ? 'shotgun' : 'pistol', pSurv.gunLv > 0 ? 'rifle' : null];
@@ -786,12 +924,12 @@ export function getHudSnapshot(
       emeralds: pSurv.emeralds,
       incomeRate: ctx.getIncomeRate(pSurv),
       roomId: pSurv.roomId,
-      inOwnRoom: ctx.inOwnRoom(pSurv),
+      inOwnRoom: isInsideOwnRoom,
       doorLv: room ? room.doorLv + 1 : 1,
       doorCost: nextDoor ? nextDoor.cost : null,
       doorHp: room ? Math.ceil(room.doorHp) : Config.DOORS[0].hp,
       doorMaxHp: room ? room.doorMaxHp : Config.DOORS[0].hp,
-      doorBroken: room ? room.doorBroken : false,
+      doorBroken: isOwnRoomDoorBroken,
       repairCd: room ? Math.ceil(room.repairCd) : 0,
       repairActive: Boolean(room && room.repairActiveT > 0),
       bedLv: room ? room.bedLv + 1 : 1,
@@ -842,6 +980,16 @@ export function getHudSnapshot(
       flamethrowerActive: (pSurv.flameActiveT ?? 0) > 0,
       whipLatched: Boolean(pSurv.whipLatch),
       bmAccountUnlocked: ctx.isBlackMarketUnlocked(),
+    });
+
+    SURVIVOR_ROOM_META_MAP.set(survivorHud, {
+      isInsideOwnRoom,
+      isOwnRoomDoorBroken,
+      emptySlotIdx,
+      builtSlotCount,
+      unlockedSlotCount,
+      totalSlotCount,
+      doorUpgradeEmeraldCost: nextDoor?.emeraldCost ?? 0,
     });
   }
 

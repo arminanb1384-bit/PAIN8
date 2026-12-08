@@ -13,6 +13,8 @@ import {
 import { CONTRACT_RARITIES, getContractById } from '../game/cursedContracts';
 import {
   buildQuickBlackMarketDrawer,
+  buildQuickBuildSlotDrawer,
+  getSurvivorRoomHudMeta,
   getSurvivorWeaponHudMeta,
 } from '../game/hudViewModel';
 import type {
@@ -24,17 +26,9 @@ import type {
   HudSnapshot,
   NightEventId,
 } from '../game/types';
-import { BottomContextDrawer } from './BottomContextDrawer';
+import { BottomContextDrawer, type RoomQuickPanelData } from './BottomContextDrawer';
 import { CombatControlsCluster } from './CombatControlsCluster';
-import {
-  BedIcon,
-  CrosshairIcon,
-  DoorIcon,
-  PauseIcon,
-  SoundOffIcon,
-  SoundOnIcon,
-  WrenchIcon,
-} from './Icons';
+import { PauseIcon, SoundOffIcon, SoundOnIcon } from './Icons';
 import { Minimap } from './Minimap';
 
 export { IN_MATCH_BM_ITEMS, IN_MATCH_BM_LEVELS };
@@ -74,17 +68,25 @@ const NIGHT_EVENT_TELEGRAPH_LABEL: Record<NightEventId, string> = {
 const NIGHT_EVENT_ACTIVE_LABEL: Record<NightEventId, { title: string; style: string }> = {
   door_rust: {
     title: 'DOOR RUST · DRONES 50%',
-    style: 'border-amber-400 bg-[#2b1506]/96 text-amber-100 shadow-[0_4px_14px_rgba(245,158,11,0.45)]',
+    style: 'border-amber-400/85 bg-[#2b1506]/96 text-amber-100 shadow-[0_4px_14px_rgba(245,158,11,0.42)]',
   },
   greed_fog: {
     title: 'GREED FOG · PACKS SPAWNED',
-    style: 'border-emerald-400 bg-[#07241a]/96 text-emerald-100 shadow-[0_4px_14px_rgba(16,185,129,0.45)]',
+    style: 'border-emerald-400/85 bg-[#07241a]/96 text-emerald-100 shadow-[0_4px_14px_rgba(16,185,129,0.42)]',
   },
   blood_moon: {
-    title: 'BLOOD MOON · 2X CASH & FRENZY',
-    style: 'border-rose-400 bg-[#3a0714]/96 text-rose-100 shadow-[0_4px_14px_rgba(244,63,94,0.5)]',
+    title: 'BLOOD MOON · 2X CASH',
+    style: 'border-rose-400/90 bg-[#3a0714]/96 text-rose-100 shadow-[0_4px_14px_rgba(244,63,94,0.48)]',
   },
 };
+
+interface PrioritizedAlert {
+  key: string;
+  testId: string;
+  text: string;
+  className: string;
+  autoFadeMs: number | null;
+}
 
 function isBlackMarketDrawer(drawer: DrawerViewModel | null): boolean {
   if (!drawer) return false;
@@ -100,9 +102,10 @@ function isBlackMarketDrawer(drawer: DrawerViewModel | null): boolean {
 }
 
 /**
- * Compact inline Player HP segment embedded directly into Top Row 2 alongside Cash & Emeralds.
+ * Thick, high-contrast labeled Player HP bar embedded on the left side of Top Row 2
+ * for instant peripheral readability on narrow 9:16 screens.
  */
-function CompactPlayerHpSegment({ hp, maxHp }: { hp: number; maxHp: number }) {
+function ProPlayerHpBar({ hp, maxHp }: { hp: number; maxHp: number }) {
   const safeMax = Math.max(1, maxHp);
   const clampedHp = Math.max(0, Math.min(safeMax, hp));
   const displayHp = Math.ceil(clampedHp);
@@ -165,69 +168,71 @@ function CompactPlayerHpSegment({ hp, maxHp }: { hp: number; maxHp: number }) {
   const isDanger = !isDead && hpPct < 30;
   const isCaution = !isDead && hpPct >= 30 && hpPct < 60;
 
-  const fillTone = isDanger || isDead
-    ? 'bg-gradient-to-r from-rose-600 via-red-500 to-rose-400'
-    : isCaution
-      ? 'bg-gradient-to-r from-amber-500 via-amber-400 to-yellow-300'
-      : 'bg-gradient-to-r from-emerald-500 via-emerald-400 to-lime-300';
-
-  const textTone = isDanger || isDead
-    ? 'text-rose-200'
-    : healFlash
-      ? 'text-emerald-200'
+  const fillTone =
+    isDanger || isDead
+      ? 'bg-gradient-to-r from-rose-700 via-red-500 to-rose-400'
       : isCaution
-        ? 'text-amber-100'
-        : 'text-emerald-100';
+        ? 'bg-gradient-to-r from-amber-600 via-amber-500 to-yellow-400'
+        : 'bg-gradient-to-r from-emerald-600 via-emerald-500 to-lime-400';
+
+  const frameBorder = hitFlash
+    ? 'border-rose-400 shadow-[0_0_10px_rgba(244,63,94,0.65)]'
+    : healFlash
+      ? 'border-emerald-300 shadow-[0_0_10px_rgba(52,211,153,0.55)]'
+      : isDanger
+        ? 'border-rose-400/90'
+        : 'border-white/20';
 
   return (
     <div
       data-testid="player-hp-bar"
       aria-label={`Player Health ${displayHp} of ${displayMax}`}
-      className={`flex-1 min-w-0 flex items-center gap-1.5 ${
+      className={`relative flex-1 min-w-[110px] h-[24px] rounded-lg bg-[#050811] border overflow-hidden transition-colors ${frameBorder} ${
         isDanger ? 'animate-pulse' : ''
       }`}
     >
-      <svg
-        viewBox="0 0 16 16"
+      <div
+        data-testid="player-hp-trail"
+        className="absolute inset-y-0 left-0 bg-amber-300/85 transition-[width] duration-500 ease-out"
+        style={{ width: `${Math.max(hpPct, trailPct)}%` }}
+      />
+      <div
+        data-testid="player-hp-fill"
+        className={`absolute inset-y-0 left-0 transition-[width] duration-100 ease-out ${fillTone}`}
+        style={{ width: `${hpPct}%` }}
+      />
+      <div
+        className="pointer-events-none absolute inset-x-0 top-0 h-1/2 bg-gradient-to-b from-white/20 to-transparent"
         aria-hidden="true"
-        className={`w-3 h-3 shrink-0 ${
-          isDanger || hitFlash
-            ? 'text-rose-400'
-            : healFlash
-              ? 'text-emerald-300'
-              : isCaution
-                ? 'text-amber-400'
-                : 'text-emerald-400'
-        }`}
-        fill="currentColor"
-      >
-        <path d="M8 14.25l-.95-.86C3.4 10.1 1.25 8.15 1.25 5.65A3.65 3.65 0 0 1 4.9 2c1.24 0 2.43.62 3.1 1.62A3.73 3.73 0 0 1 11.1 2a3.65 3.65 0 0 1 3.65 3.65c0 2.5-2.15 4.45-5.8 7.74L8 14.25z" />
-      </svg>
-
-      <span
-        data-testid="player-hp-text"
-        className={`text-[10px] font-black font-mono-num tabular-nums whitespace-nowrap leading-none shrink-0 ${textTone}`}
-      >
-        {displayHp}/{displayMax}
-      </span>
-
-      <div className="relative flex-1 min-w-[36px] h-2 rounded-full bg-slate-950/90 border border-white/12 overflow-hidden">
+      />
+      {healFlash && (
         <div
-          data-testid="player-hp-trail"
-          className="absolute inset-y-0 left-0 rounded-full bg-amber-300/85 transition-[width] duration-500 ease-out"
-          style={{ width: `${Math.max(hpPct, trailPct)}%` }}
+          data-testid="player-hp-heal-flash"
+          className="absolute inset-0 bg-emerald-300/40 animate-pulse pointer-events-none"
         />
-        <div
-          data-testid="player-hp-fill"
-          className={`relative h-full rounded-full transition-[width] duration-100 ease-out ${fillTone}`}
-          style={{ width: `${hpPct}%` }}
-        />
-        {healFlash && (
-          <div
-            data-testid="player-hp-heal-flash"
-            className="absolute inset-0 bg-emerald-300/45 animate-pulse pointer-events-none"
-          />
-        )}
+      )}
+
+      <div className="relative z-10 h-full px-2 flex items-center justify-between gap-1">
+        <div className="flex items-center gap-1 shrink-0">
+          <svg
+            viewBox="0 0 16 16"
+            aria-hidden="true"
+            className="w-3.5 h-3.5 shrink-0 text-white drop-shadow-[0_1px_2px_rgba(0,0,0,0.95)]"
+            fill="currentColor"
+          >
+            <path d="M8 14.25l-.95-.86C3.4 10.1 1.25 8.15 1.25 5.65A3.65 3.65 0 0 1 4.9 2c1.24 0 2.43.62 3.1 1.62A3.73 3.73 0 0 1 11.1 2a3.65 3.65 0 0 1 3.65 3.65c0 2.5-2.15 4.45-5.8 7.74L8 14.25z" />
+          </svg>
+          <span className="text-[9px] font-black tracking-wider text-white/95 uppercase leading-none drop-shadow-[0_1px_2px_rgba(0,0,0,0.95)]">
+            HP
+          </span>
+        </div>
+
+        <span
+          data-testid="player-hp-text"
+          className="text-[12px] font-black font-mono-num tabular-nums text-white whitespace-nowrap leading-none drop-shadow-[0_1px_3px_rgba(0,0,0,0.98)]"
+        >
+          {displayHp}/{displayMax}
+        </span>
       </div>
     </div>
   );
@@ -255,15 +260,26 @@ export function GameHud({
   const [bmPayCurrency, setBmPayCurrency] = useState<BlackMarketCurrency>('cash');
   const [contractTooltipOpen, setContractTooltipOpen] = useState(false);
   const [bmShopOpen, setBmShopOpen] = useState(false);
+  const [roomBottomMode, setRoomBottomMode] = useState<'room' | 'combat'>('room');
+  const [quickBuildOpen, setQuickBuildOpen] = useState(false);
+  const [fadedAlertKey, setFadedAlertKey] = useState<string | null>(null);
 
   const prevTelegraphIdRef = useRef<string | null>(null);
   const prevSirenCountRef = useRef<number>(0);
   const wakeUpHandledPointerRef = useRef<boolean>(false);
-  const prevIsSleepingRef = useRef<boolean>(false);
+  const toggleModeHandledPointerRef = useRef<boolean>(false);
+  const prevInsideOwnRoomRef = useRef<boolean>(false);
+  const prevDoorBrokenRef = useRef<boolean>(false);
+  const prevBuiltSlotCountRef = useRef<number>(0);
+  const prevHudDrawerRef = useRef<DrawerViewModel | null>(null);
 
   const surv = hud.survivor;
   const weaponMeta = getSurvivorWeaponHudMeta(surv);
-  const isInBed = Boolean(surv && surv.alive && surv.isSleeping);
+  const roomMeta = getSurvivorRoomHudMeta(surv);
+  const isInsideOwnRoom = roomMeta.isInsideOwnRoom;
+  const isOwnRoomDoorBroken = roomMeta.isOwnRoomDoorBroken;
+  const isInBed = Boolean(surv && surv.alive && surv.isSleeping && isInsideOwnRoom);
+
   const activeContract = hud.contractOffer?.activeId
     ? getContractById(hud.contractOffer.activeId)
     : null;
@@ -271,18 +287,74 @@ export function GameHud({
     ? CONTRACT_RARITIES[activeContract.rarity]
     : null;
 
-  // Auto-dismiss stale room drawers when waking up from bed (strict Bed-vs-Combat rule)
+  // Room Mode B state transitions:
+  // - Entering own room: default to Room Mode (or Combat Mode if door is already broken).
+  // - Leaving own room: auto-dismiss room drawers and quick-build/BM overlays.
   useEffect(() => {
-    if (prevIsSleepingRef.current && !isInBed && hud.drawer && !isBlackMarketDrawer(hud.drawer)) {
-      onCloseDrawer();
+    const wasInside = prevInsideOwnRoomRef.current;
+    prevInsideOwnRoomRef.current = isInsideOwnRoom;
+
+    if (!wasInside && isInsideOwnRoom) {
+      setRoomBottomMode(isOwnRoomDoorBroken ? 'combat' : 'room');
+      setQuickBuildOpen(false);
+    } else if (wasInside && !isInsideOwnRoom) {
+      setQuickBuildOpen(false);
+      setBmShopOpen(false);
+      if (hud.drawer) {
+        onCloseDrawer();
+      }
     }
-    prevIsSleepingRef.current = isInBed;
-  }, [isInBed, hud.drawer, onCloseDrawer]);
+  }, [isInsideOwnRoom, isOwnRoomDoorBroken, hud.drawer, onCloseDrawer]);
+
+  // Safety auto-switch: if player's room door breaks, immediately switch to Combat Mode
+  // so the player is never caught defenseless inside their breached room.
+  useEffect(() => {
+    const wasBroken = prevDoorBrokenRef.current;
+    prevDoorBrokenRef.current = isOwnRoomDoorBroken;
+
+    if (!wasBroken && isOwnRoomDoorBroken && isInsideOwnRoom) {
+      setRoomBottomMode('combat');
+      setQuickBuildOpen(false);
+      setBmShopOpen(false);
+      if (hud.drawer && !isBlackMarketDrawer(hud.drawer)) {
+        onCloseDrawer();
+      }
+    }
+  }, [isOwnRoomDoorBroken, isInsideOwnRoom, hud.drawer, onCloseDrawer]);
+
+  // If the player taps a room slot / door / bed directly on the canvas while inside their room,
+  // switch back into Room Mode automatically so the contextual drawer opens immediately.
+  useEffect(() => {
+    const prevDrawer = prevHudDrawerRef.current;
+    prevHudDrawerRef.current = hud.drawer;
+
+    if (
+      hud.drawer &&
+      !prevDrawer &&
+      isInsideOwnRoom &&
+      !isBlackMarketDrawer(hud.drawer) &&
+      !isOwnRoomDoorBroken
+    ) {
+      setRoomBottomMode('room');
+      setQuickBuildOpen(false);
+    }
+  }, [hud.drawer, isInsideOwnRoom, isOwnRoomDoorBroken]);
+
+  // Auto-close quick-build slot picker after placing a building or when no empty slots remain.
+  useEffect(() => {
+    const prevBuilt = prevBuiltSlotCountRef.current;
+    prevBuiltSlotCountRef.current = roomMeta.builtSlotCount;
+
+    if (quickBuildOpen && (roomMeta.emptySlotIdx === null || roomMeta.builtSlotCount > prevBuilt)) {
+      setQuickBuildOpen(false);
+    }
+  }, [quickBuildOpen, roomMeta.emptySlotIdx, roomMeta.builtSlotCount]);
 
   // Close local overlays when leaving active match or survivor dies
   useEffect(() => {
     if (hud.mode !== 'PLAYING' || (surv && !surv.alive)) {
       setBmShopOpen(false);
+      setQuickBuildOpen(false);
       setContractTooltipOpen(false);
     }
   }, [hud.mode, surv]);
@@ -337,37 +409,81 @@ export function GameHud({
   );
 
   const handleToggleBmShop = useCallback(() => {
+    setQuickBuildOpen(false);
     setBmShopOpen((prev) => !prev);
+  }, []);
+
+  const handleOpenQuickBuild = useCallback(() => {
+    setBmShopOpen(false);
+    setQuickBuildOpen(true);
   }, []);
 
   const handleCloseEffectiveDrawer = useCallback(() => {
     setBmShopOpen(false);
+    setQuickBuildOpen(false);
     onCloseDrawer();
   }, [onCloseDrawer]);
+
+  const handleToggleRoomCombatMode = useCallback(() => {
+    setRoomBottomMode((prev) => {
+      const next = prev === 'room' ? 'combat' : 'room';
+      if (next === 'combat') {
+        setQuickBuildOpen(false);
+        setBmShopOpen(false);
+        if (hud.drawer && !isBlackMarketDrawer(hud.drawer)) {
+          onCloseDrawer();
+        }
+      } else {
+        setBmShopOpen(false);
+      }
+      return next;
+    });
+  }, [hud.drawer, onCloseDrawer]);
 
   const bmAccountUnlocked = weaponMeta?.bmAccountUnlocked ?? true;
   const bmUnlockCost = surv?.bmUnlockCost ?? BM_UNLOCK_BASE_COST;
   const bmUnlocked = Boolean(surv?.bmUnlocked);
 
-  // Strict Bed-vs-Combat drawer filtering:
-  // - When In Bed: show room/bed/door/slot/BM drawer cleanly.
-  // - When Awake/Roaming: NEVER show room build drawers; ONLY show Black Market if user tapped BM Shop.
+  // Room Mode B bottom-dock visibility:
+  // - Inside own room & sleeping -> Room Mode active (with WAKE UP).
+  // - Inside own room & awake -> Room Mode by default, 1-tap switchable to Combat Mode (auto Combat on door break).
+  // - Outside own room -> Combat Mode only (hide room drawers completely).
+  const isRoomModeActive = Boolean(
+    surv && surv.alive && isInsideOwnRoom && (isInBed || roomBottomMode === 'room'),
+  );
+  const showCombatControls = Boolean(surv && surv.alive && !isRoomModeActive);
+
+  // Contextual Drawer resolution:
+  // - In Room Mode: show tapped room target (`hud.drawer`), BM shop (`bmShopOpen`), or quick-build picker (`quickBuildOpen`).
+  //   When none of those are open, `BottomContextDrawer` renders the compact `roomQuickPanel` by default!
+  // - Outside Own Room / Combat Mode: hide all room drawers completely; only show BM shop if user explicitly tapped SHOP.
   const effectiveDrawer: DrawerViewModel | null = useMemo(() => {
     if (!surv || !surv.alive) return null;
-    if (isInBed) {
+    if (isRoomModeActive) {
+      if (bmShopOpen) {
+        if (hud.drawer && isBlackMarketDrawer(hud.drawer)) return hud.drawer;
+        return buildQuickBlackMarketDrawer(surv, bmAccountUnlocked, hud);
+      }
       if (hud.drawer) return hud.drawer;
-      if (bmShopOpen) return buildQuickBlackMarketDrawer(surv, bmAccountUnlocked, hud);
+      if (quickBuildOpen && roomMeta.emptySlotIdx !== null) {
+        return buildQuickBuildSlotDrawer(surv, roomMeta.emptySlotIdx);
+      }
       return null;
     }
     if (bmShopOpen) {
       if (hud.drawer && isBlackMarketDrawer(hud.drawer)) return hud.drawer;
       return buildQuickBlackMarketDrawer(surv, bmAccountUnlocked, hud);
     }
-    if (hud.drawer && isBlackMarketDrawer(hud.drawer)) {
-      return hud.drawer;
-    }
     return null;
-  }, [surv, isInBed, hud, bmShopOpen, bmAccountUnlocked]);
+  }, [
+    surv,
+    isRoomModeActive,
+    bmShopOpen,
+    hud,
+    bmAccountUnlocked,
+    quickBuildOpen,
+    roomMeta.emptySlotIdx,
+  ]);
 
   const drawerSlotIdx =
     effectiveDrawer?.items.reduce<number | null>((acc, item) => {
@@ -389,25 +505,35 @@ export function GameHud({
             : `${effectiveDrawer.title}::${effectiveDrawer.layout ?? 'std'}`
     : '';
 
+  const isPrepFinalThree =
+    hud.phase === 'PREP' && hud.phaseTimer > 0 && hud.phaseTimer <= 3;
+
   const phaseStyle =
     hud.phase === 'PREP'
-      ? 'border-sky-400/55 text-sky-300'
+      ? isPrepFinalThree
+        ? 'border-rose-400 bg-rose-950/95 text-rose-100 animate-pulse scale-[1.04] shadow-[0_0_16px_rgba(244,63,94,0.68)] transition-transform'
+        : 'border-sky-400/65 bg-sky-950/75 text-sky-200'
       : hud.phase === 'NIGHT'
-        ? 'border-rose-500/70 text-rose-300'
-        : 'border-amber-400/85 text-amber-200 bg-[#3a2507]/95';
+        ? 'border-rose-500/80 bg-rose-950/75 text-rose-200'
+        : 'border-amber-400/85 bg-[#3a2507]/95 text-amber-200';
 
   const phaseLabel =
-    hud.phase === 'PREP' ? 'PREP' : hud.phase === 'NIGHT' ? 'NIGHT' : 'DAY';
+    hud.phase === 'PREP' ? 'BOSS IN' : hud.phase === 'NIGHT' ? 'NIGHT' : 'DAY';
 
   const bossHpPct =
     hud.monsterMaxHp > 0 ? Math.max(0, Math.min(100, (hud.monsterHp / hud.monsterMaxHp) * 100)) : 0;
 
   const canUpgradeDoor = Boolean(
-    surv && surv.roomId !== null && surv.doorCost !== null && !surv.doorBroken && surv.cash >= surv.doorCost,
+    surv &&
+      surv.roomId !== null &&
+      surv.doorCost !== null &&
+      !surv.doorBroken &&
+      surv.cash >= surv.doorCost &&
+      surv.emeralds >= roomMeta.doorUpgradeEmeraldCost,
   );
   const showEmergencyRepair = Boolean(
     surv &&
-      surv.inOwnRoom &&
+      isInsideOwnRoom &&
       !surv.doorBroken &&
       (surv.doorHp < surv.doorMaxHp || surv.doorBraceWindow),
   );
@@ -418,23 +544,234 @@ export function GameHud({
   );
   const isAutoFire = surv?.autoFire ?? true;
   const hasManualWeapon = Boolean(
-    surv && (surv.gunLv > 0 || (surv.inWoods && !surv.inOwnRoom) || Boolean(weaponMeta?.activeWeaponId)),
+    surv && (surv.gunLv > 0 || (surv.inWoods && !isInsideOwnRoom) || Boolean(weaponMeta?.activeWeaponId)),
   );
-  const canFireShotgun = Boolean(surv && surv.alive && !isAutoFire && hasManualWeapon && surv.shotgunCd <= 0);
+  const canFireShotgun = Boolean(
+    surv && surv.alive && !isAutoFire && hasManualWeapon && surv.shotgunCd <= 0,
+  );
   const canUpgradeBed = Boolean(
     surv && surv.roomId !== null && surv.bedCost !== null && surv.cash >= surv.bedCost,
   );
   const canUpgradeGun = Boolean(surv && surv.gunCost !== null && surv.cash >= surv.gunCost);
 
-  const showBanner = Boolean(
-    banner && !(hud.phase === 'PREP' && banner.tone === 'prep'),
-  );
+  const showBanner = Boolean(banner && !(hud.phase === 'PREP' && banner.tone === 'prep'));
 
-  const activeWeaponId = weaponMeta?.activeWeaponId ?? (surv && surv.gunLv > 0 ? 'shotgun' : 'pistol');
-  const secondaryWeaponId =
-    weaponMeta
-      ? weaponMeta.weaponSlots[weaponMeta.activeWeaponSlot === 0 ? 1 : 0]
-      : null;
+  // ONE single compact, prioritized notification slot directly below Row 2 (max 1 active pill, never stacked).
+  const prioritizedAlert: PrioritizedAlert | null = useMemo(() => {
+    if (hud.survivorStunT > 0) {
+      return {
+        key: 'stun',
+        testId: 'survivor-stun-banner',
+        text: `STUNNED · ${hud.survivorStunT.toFixed(1)}s`,
+        className:
+          'border-amber-400 bg-[#2a1705]/96 text-amber-100 shadow-[0_4px_14px_rgba(245,158,11,0.45)]',
+        autoFadeMs: null,
+      };
+    }
+    if (hud.activeSirens.length > 0) {
+      return {
+        key: 'mimic-siren',
+        testId: 'mimic-siren-banner',
+        text:
+          hud.survivorSirenT > 0
+            ? `MIMIC SIREN · EXPOSED ${Math.ceil(hud.survivorSirenT)}s`
+            : `MIMIC SIREN · ${Math.ceil(hud.activeSirens[0].timer)}s`,
+        className:
+          'animate-pulse border-rose-400 bg-[#4c0519]/96 text-rose-100 shadow-[0_4px_14px_rgba(225,29,72,0.55)]',
+        autoFadeMs: null,
+      };
+    }
+    if (isPrepFinalThree) {
+      const countdownText =
+        hud.phaseTimer >= 3
+          ? 'BOSS UNLEASHING IN 3...'
+          : hud.phaseTimer === 2
+            ? 'BOSS UNLEASHING IN 3... 2...'
+            : 'BOSS UNLEASHING IN 3... 2... 1...';
+      return {
+        key: 'prep-boss-unleash',
+        testId: 'prep-boss-unleash-banner',
+        text: surv?.extractionPanic ? `${countdownText} RETURN!` : countdownText,
+        className:
+          'animate-pulse border-rose-400 bg-[#4c0519]/96 text-rose-100 shadow-[0_0_18px_rgba(244,63,94,0.65)]',
+        autoFadeMs: null,
+      };
+    }
+    if (surv?.extractionPanic) {
+      return {
+        key: 'extraction-panic',
+        testId: 'extraction-panic-banner',
+        text: `DUSK IN ${surv.extractionSeconds}s — RETURN TO MANSION`,
+        className:
+          'animate-pulse border-amber-300 bg-[#52081a]/96 text-amber-100 shadow-[0_4px_14px_rgba(244,63,94,0.5)]',
+        autoFadeMs: null,
+      };
+    }
+    if (hud.nightEventTelegraph) {
+      return {
+        key: `telegraph:${hud.nightEventTelegraph.id}`,
+        testId: 'telegraph-warning-banner',
+        text: `${NIGHT_EVENT_TELEGRAPH_LABEL[hud.nightEventTelegraph.id]} · ${hud.nightEventTelegraph.timer.toFixed(1)}s`,
+        className:
+          'animate-pulse border-amber-300 bg-[#3d0816]/96 text-amber-100 shadow-[0_4px_14px_rgba(244,63,94,0.48)]',
+        autoFadeMs: null,
+      };
+    }
+    if (hud.blackoutT > 0) {
+      return {
+        key: 'blackout',
+        testId: 'blackout-alert-banner',
+        text: `BLACKOUT SHROUD · ${Math.ceil(hud.blackoutT)}s`,
+        className:
+          'animate-pulse border-purple-400 bg-[#1a092c]/96 text-purple-100 shadow-[0_4px_14px_rgba(168,85,247,0.45)]',
+        autoFadeMs: null,
+      };
+    }
+    if (showBanner && banner) {
+      return {
+        key: `banner:${banner.tone}:${banner.text}`,
+        testId: 'banner-toast',
+        text: banner.text,
+        className:
+          banner.tone === 'day'
+            ? 'bg-[#2a1f06]/96 border-amber-400 text-amber-100 shadow-[0_4px_12px_rgba(0,0,0,0.6)]'
+            : banner.tone === 'night'
+              ? 'bg-[#2b0913]/96 border-rose-500 text-rose-100 shadow-[0_4px_12px_rgba(0,0,0,0.6)]'
+              : 'bg-[#0c1424]/96 border-sky-400/75 text-sky-100 shadow-[0_4px_12px_rgba(0,0,0,0.6)]',
+        autoFadeMs: 2800,
+      };
+    }
+    if (eventFeed) {
+      return {
+        key: `feed:${eventFeed.tone}:${eventFeed.text}`,
+        testId: 'live-event-feed',
+        text: eventFeed.text,
+        className:
+          eventFeed.tone === 'danger'
+            ? 'bg-[#240710]/95 border-rose-500/70 text-rose-100 shadow-[0_3px_10px_rgba(0,0,0,0.55)]'
+            : eventFeed.tone === 'warn'
+              ? 'bg-[#241606]/95 border-amber-400/65 text-amber-100 shadow-[0_3px_10px_rgba(0,0,0,0.55)]'
+              : 'bg-[#0c1424]/95 border-sky-400/55 text-sky-100 shadow-[0_3px_10px_rgba(0,0,0,0.55)]',
+        autoFadeMs: 2600,
+      };
+    }
+    if (hud.nightEvent) {
+      return {
+        key: `nightEvent:${hud.nightEvent.id}:${hud.nightCount}`,
+        testId: 'night-event-active-banner',
+        text: `${NIGHT_EVENT_ACTIVE_LABEL[hud.nightEvent.id].title} · ${Math.max(1, Math.ceil(hud.nightEvent.timer))}s`,
+        className: NIGHT_EVENT_ACTIVE_LABEL[hud.nightEvent.id].style,
+        autoFadeMs: 4200,
+      };
+    }
+    if (hud.supplyDrop?.active) {
+      return {
+        key: `supplyDrop:${Math.round(hud.supplyDrop.x)}:${Math.round(hud.supplyDrop.y)}`,
+        testId: 'supply-drop-alert-banner',
+        text: `CURSED DROP · ${Math.max(1, Math.ceil(hud.supplyDrop.timer))}s`,
+        className:
+          'border-amber-400/85 bg-[#2a1a06]/95 text-amber-100 shadow-[0_4px_12px_rgba(245,158,11,0.35)]',
+        autoFadeMs: 4200,
+      };
+    }
+    return null;
+  }, [
+    isPrepFinalThree,
+    hud.phaseTimer,
+    hud.survivorStunT,
+    hud.activeSirens,
+    hud.survivorSirenT,
+    surv?.extractionPanic,
+    surv?.extractionSeconds,
+    hud.nightEventTelegraph,
+    hud.blackoutT,
+    showBanner,
+    banner,
+    eventFeed,
+    hud.nightEvent,
+    hud.nightCount,
+    hud.supplyDrop,
+  ]);
+
+  const activeAlertKey = prioritizedAlert?.key ?? null;
+  const activeAlertAutoFadeMs = prioritizedAlert?.autoFadeMs ?? null;
+
+  useEffect(() => {
+    if (!activeAlertKey) {
+      setFadedAlertKey(null);
+      return;
+    }
+    setFadedAlertKey((prev) => (prev && prev !== activeAlertKey ? null : prev));
+    if (activeAlertAutoFadeMs === null) return;
+    const timer = window.setTimeout(() => {
+      setFadedAlertKey(activeAlertKey);
+    }, activeAlertAutoFadeMs);
+    return () => window.clearTimeout(timer);
+  }, [activeAlertKey, activeAlertAutoFadeMs]);
+
+  const visibleAlert =
+    prioritizedAlert && fadedAlertKey !== prioritizedAlert.key ? prioritizedAlert : null;
+
+  const roomQuickPanel: RoomQuickPanelData | null = useMemo(() => {
+    if (!isRoomModeActive || !surv) return null;
+    return {
+      isInBed,
+      doorLv: surv.doorLv,
+      doorCost: surv.doorCost,
+      doorUpgradeEmeraldCost: roomMeta.doorUpgradeEmeraldCost,
+      doorHp: surv.doorHp,
+      doorMaxHp: surv.doorMaxHp,
+      doorBroken: surv.doorBroken,
+      canUpgradeDoor,
+      showEmergencyRepair,
+      canEmergencyRepair,
+      doorBraceWindow: Boolean(surv.doorBraceWindow),
+      repairActive: surv.repairActive,
+      repairCd: surv.repairCd,
+      bedLv: surv.bedLv,
+      bedCost: surv.bedCost,
+      canUpgradeBed,
+      gunLv: surv.gunLv,
+      gunCost: surv.gunCost,
+      canUpgradeGun,
+      emptySlotIdx: roomMeta.emptySlotIdx,
+      builtSlotCount: roomMeta.builtSlotCount,
+      unlockedSlotCount: roomMeta.unlockedSlotCount,
+      bmAccountUnlocked,
+      bmUnlocked,
+      bmUnlockCost,
+      bmShopOpen,
+      onOpenQuickBuild: handleOpenQuickBuild,
+      onToggleBmShop: handleToggleBmShop,
+    };
+  }, [
+    isRoomModeActive,
+    surv,
+    isInBed,
+    roomMeta.doorUpgradeEmeraldCost,
+    roomMeta.emptySlotIdx,
+    roomMeta.builtSlotCount,
+    roomMeta.unlockedSlotCount,
+    canUpgradeDoor,
+    showEmergencyRepair,
+    canEmergencyRepair,
+    canUpgradeBed,
+    canUpgradeGun,
+    bmAccountUnlocked,
+    bmUnlocked,
+    bmUnlockCost,
+    bmShopOpen,
+    handleOpenQuickBuild,
+    handleToggleBmShop,
+  ]);
+
+  const shouldRenderBottomDrawer = Boolean(effectiveDrawer || roomQuickPanel);
+
+  const activeWeaponId =
+    weaponMeta?.activeWeaponId ?? (surv && surv.gunLv > 0 ? 'shotgun' : 'pistol');
+  const secondaryWeaponId = weaponMeta
+    ? weaponMeta.weaponSlots[weaponMeta.activeWeaponSlot === 0 ? 1 : 0]
+    : null;
   const canSwapWeapon = Boolean(weaponMeta && weaponMeta.weaponSlots[1] !== null);
   const flamethrowerFuelState: 'ok' | 'low' | 'empty' = weaponMeta?.flamethrowerOutOfFuel
     ? 'empty'
@@ -453,94 +790,110 @@ export function GameHud({
           : ''
       }`}
     >
-      {/* COMPRESSED 2-BAR TOP HUD + NON-OVERLAPPING EPHEMERAL ALERTS */}
-      <div className="flex flex-col gap-1">
-        {/* TOP ROW 1: [Phase/Timer] | [Boss HP] | [Alive] | [Contract Icon Pill] | [MAP/Mute/Pause] */}
+      {/* Sleek Crimson Edge-Pulse Overlay During Final 3s of Boss Release Countdown */}
+      {isPrepFinalThree && (
+        <div
+          data-testid="prep-edge-pulse"
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0 ring-3 ring-inset ring-rose-500/80 shadow-[inset_0_0_28px_rgba(244,63,94,0.45)] animate-pulse"
+        />
+      )}
+
+      {/* PRO 2-ROW TOP HUD + SINGLE PRIORITIZED NOTIFICATION SLOT */}
+      <div className="flex flex-col gap-1 min-w-0">
+        {/* ROW 1 (Match & Boss Status): Phase/Timer | Boss LV + Red HP Bar | Alive 4/4 | Tiny Contract Icon | MAP/Audio/Pause */}
         <div
           data-testid="consolidated-top-bar"
-          className="pointer-events-auto relative flex items-center gap-1.5 px-2 py-1 rounded-xl bg-[#090d16]/94 border border-white/14 shadow-[0_4px_14px_rgba(0,0,0,0.62)]"
+          className="pointer-events-auto relative flex items-center gap-1.5 px-2 py-1 rounded-xl bg-[#080c15]/95 border border-white/14 shadow-[0_4px_16px_rgba(0,0,0,0.68)] min-w-0"
         >
-          {/* Phase / Timer */}
+          {/* Phase / Timer Pill */}
           <div
-            className={`flex items-center gap-1 px-1.5 py-0.5 rounded-md border text-[9.5px] font-black font-mono-num tabular-nums whitespace-nowrap shrink-0 ${phaseStyle}`}
+            data-testid="phase-countdown-pill"
+            className={`flex items-center gap-1 px-1.5 py-0.5 rounded-md border text-[10px] font-black font-mono-num tabular-nums tracking-wide whitespace-nowrap shrink-0 ${phaseStyle}`}
           >
             <span>{phaseLabel}</span>
             <span>{hud.phaseTimer}s</span>
           </div>
 
-          <span className="w-px h-3.5 bg-white/12 shrink-0" aria-hidden="true" />
+          <span className="w-px h-3.5 bg-white/14 shrink-0" aria-hidden="true" />
 
-          {/* Compact Boss HP Bar */}
-          <div className="flex-1 min-w-0 flex flex-col justify-center gap-0.5">
+          {/* Compact Boss LV + Red HP Bar */}
+          <div className="flex-1 min-w-[64px] flex flex-col justify-center gap-0.5">
             <div className="flex items-center justify-between gap-1 leading-none">
-              <span className="text-[8px] font-black tracking-wider text-rose-300 uppercase whitespace-nowrap">
+              <span className="text-[8.5px] font-black tracking-wider text-rose-300 uppercase whitespace-nowrap">
                 LV.{hud.monsterLv}
               </span>
-              <span className="text-[8px] font-bold font-mono-num tabular-nums text-rose-200/90 whitespace-nowrap">
+              <span className="text-[8.5px] font-bold font-mono-num tabular-nums text-rose-100/90 whitespace-nowrap">
                 {hud.monsterHp}/{hud.monsterMaxHp}
               </span>
             </div>
-            <div className="w-full h-1.5 bg-white/12 rounded-full overflow-hidden">
+            <div className="w-full h-2 bg-slate-950/90 border border-rose-500/25 rounded-full overflow-hidden">
               <div
-                className="h-full bg-rose-500 transition-[width] duration-100"
+                className="h-full bg-gradient-to-r from-rose-700 via-rose-500 to-red-400 transition-[width] duration-100"
                 style={{ width: `${bossHpPct}%` }}
               />
             </div>
           </div>
 
-          <span className="w-px h-3.5 bg-white/12 shrink-0" aria-hidden="true" />
+          <span className="w-px h-3.5 bg-white/14 shrink-0" aria-hidden="true" />
 
-          {/* Alive Survivors Count (clean tabular text) */}
+          {/* Alive Survivors Count (4/4) */}
           <span
             title="Alive Survivors"
-            className="text-[9.5px] font-extrabold font-mono-num tabular-nums text-slate-200 whitespace-nowrap shrink-0"
+            className="inline-flex items-center gap-0.5 text-[10px] font-black font-mono-num tabular-nums text-slate-100 whitespace-nowrap shrink-0"
           >
-            {hud.aliveSurvivors}/{hud.totalSurvivors}
+            <svg
+              viewBox="0 0 16 16"
+              fill="currentColor"
+              className="w-2.5 h-2.5 text-slate-400 shrink-0"
+              aria-hidden="true"
+            >
+              <circle cx="8" cy="4.5" r="2.6" />
+              <path d="M3.2 13.5c.4-2.6 2.2-4 4.8-4s4.4 1.4 4.8 4H3.2z" />
+            </svg>
+            <span>
+              {hud.aliveSurvivors}/{hud.totalSurvivors}
+            </span>
           </span>
 
-          {/* Compact Active Cursed Contract Icon Pill inside Top Bar (tap to show tooltip) */}
+          {/* Tiny Contract Icon Pill (tap for tooltip) */}
           {activeContract && activeContractRarity && (
-            <>
-              <span className="w-px h-3.5 bg-white/12 shrink-0" aria-hidden="true" />
-              <button
-                type="button"
-                tabIndex={-1}
-                data-testid="top-contract-pill"
-                aria-label={`Active Cursed Contract: ${activeContract.name}. Tap for details`}
-                aria-expanded={contractTooltipOpen}
-                onPointerDown={(e) => e.stopPropagation()}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setContractTooltipOpen((prev) => !prev);
-                  e.currentTarget.blur();
-                }}
-                style={{
-                  borderColor: `${activeContractRarity.accentColor}99`,
-                  color: activeContractRarity.accentColor,
-                }}
-                className="h-6 px-1.5 rounded-full border bg-[#111726]/95 flex items-center gap-1 text-[8.5px] font-black tracking-wide whitespace-nowrap shrink-0 cursor-pointer active:scale-95 transition-transform"
+            <button
+              type="button"
+              tabIndex={-1}
+              data-testid="top-contract-pill"
+              aria-label={`Active Cursed Contract: ${activeContract.name}. Tap for details`}
+              aria-expanded={contractTooltipOpen}
+              onPointerDown={(e) => e.stopPropagation()}
+              onClick={(e) => {
+                e.stopPropagation();
+                setContractTooltipOpen((prev) => !prev);
+                e.currentTarget.blur();
+              }}
+              style={{
+                borderColor: `${activeContractRarity.accentColor}aa`,
+                color: activeContractRarity.accentColor,
+              }}
+              className="w-6 h-6 rounded-full border bg-[#111726]/95 flex items-center justify-center shrink-0 cursor-pointer active:scale-95 transition-transform"
+              title={`${activeContract.name} — tap for details`}
+            >
+              <svg
+                viewBox="0 0 16 16"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.7"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                className="w-3 h-3 shrink-0"
+                aria-hidden="true"
               >
-                <svg
-                  viewBox="0 0 16 16"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="1.6"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  className="w-3 h-3 shrink-0"
-                  aria-hidden="true"
-                >
-                  <path d="M4 2.5h8v11H4z" />
-                  <path d="M6 6h4M6 9h3" />
-                </svg>
-                <span className="max-w-[44px] truncate uppercase">{activeContract.name.split(' ')[0]}</span>
-              </button>
-            </>
+                <path d="M4 2.5h8v11H4z" />
+                <path d="M6 6h4M6 9h3" />
+              </svg>
+            </button>
           )}
 
-          <span className="w-px h-3.5 bg-white/12 shrink-0" aria-hidden="true" />
-
-          {/* Utility Buttons: MAP / Mute / Pause */}
+          {/* Compact Utility Icons: MAP / Audio / Pause */}
           <div className="flex items-center gap-1 shrink-0">
             <button
               type="button"
@@ -554,10 +907,10 @@ export function GameHud({
                 setShowDebugMap((prev) => !prev);
                 e.currentTarget.blur();
               }}
-              className={`h-6 px-1.5 rounded-md border text-[8px] font-black font-mono tracking-wider flex items-center justify-center cursor-pointer active:scale-95 transition-colors ${
+              className={`h-6 px-1.5 rounded-md border text-[8.5px] font-black font-mono tracking-wider flex items-center justify-center cursor-pointer active:scale-95 transition-colors ${
                 showDebugMap
-                  ? 'bg-amber-500/20 border-amber-400/70 text-amber-200'
-                  : 'bg-white/6 hover:bg-white/12 border-white/12 text-slate-400 hover:text-slate-200'
+                  ? 'bg-amber-500/22 border-amber-400/75 text-amber-200'
+                  : 'bg-white/6 hover:bg-white/12 border-white/12 text-slate-300 hover:text-white'
               }`}
             >
               MAP
@@ -591,45 +944,54 @@ export function GameHud({
           </div>
         </div>
 
-        {/* TOP ROW 2 (Merged Compact Vitals + Cash/Emeralds Bar — 2 sleek top bars max) */}
+        {/* ROW 2 (Player Vitals & Economy — Bold & Scannable): Thick Player HP Bar left | Bold Cash + Emeralds Pill Badges right */}
         {hud.playerRole === 'survivor' && surv && (
           <div
             data-testid="vitals-economy-bar"
-            className="pointer-events-auto flex items-center justify-between gap-2 px-2 py-1 rounded-xl bg-[#090d16]/92 border border-white/12 shadow-[0_4px_12px_rgba(0,0,0,0.52)]"
+            className="pointer-events-auto flex items-center justify-between gap-2 px-2 py-1.5 rounded-xl bg-[#080c15]/94 border border-white/14 shadow-[0_4px_14px_rgba(0,0,0,0.58)] min-w-0"
           >
             {playerHp !== undefined && playerMaxHp !== undefined ? (
-              <CompactPlayerHpSegment hp={playerHp} maxHp={playerMaxHp} />
+              <ProPlayerHpBar hp={playerHp} maxHp={playerMaxHp} />
             ) : (
-              <span className="text-[9.5px] font-bold text-slate-400">SURVIVOR</span>
+              <span className="text-[10px] font-black tracking-wider text-slate-300">SURVIVOR</span>
             )}
 
-            <span className="w-px h-3.5 bg-white/12 shrink-0" aria-hidden="true" />
-
-            {/* Compact Cash + Income + Emeralds */}
-            <div className="flex items-center gap-2 shrink-0">
+            {/* Bold, High-Contrast Tabular-Nums Economy Pill Badges */}
+            <div className="flex items-center gap-1.5 shrink-0">
               <div
                 data-testid="hud-cash"
-                className="flex items-baseline gap-1 text-[10.5px] font-black font-mono-num tabular-nums text-emerald-400 whitespace-nowrap"
+                className="flex items-baseline gap-1 px-2.5 py-1 rounded-lg bg-emerald-950/85 border border-emerald-400/50 shadow-[inset_0_1px_0_rgba(52,211,153,0.22)] whitespace-nowrap"
               >
-                <span>${surv.cash}</span>
-                <span className="text-[8.5px] font-bold text-emerald-300/85">
+                <span className="text-[13px] font-black font-mono-num tabular-nums text-emerald-300 leading-none">
+                  ${surv.cash}
+                </span>
+                <span className="text-[10px] font-extrabold font-mono-num tabular-nums text-emerald-200/85 leading-none">
                   +{surv.incomeRate}/s
                 </span>
               </div>
-              <span className="text-white/20 text-[9px]" aria-hidden="true">·</span>
+
               <div
                 data-testid="hud-emeralds"
                 title="Cursed Emeralds"
-                className="flex items-center gap-0.5 text-[10.5px] font-black font-mono-num tabular-nums text-emerald-300 whitespace-nowrap"
+                className="flex items-center gap-1 px-2 py-1 rounded-lg bg-teal-950/85 border border-teal-400/55 shadow-[inset_0_1px_0_rgba(45,212,191,0.22)] whitespace-nowrap"
               >
-                <span className="text-[9.5px] leading-none" aria-hidden="true">💎</span>
-                <span>{surv.emeralds}</span>
+                <svg
+                  viewBox="0 0 16 16"
+                  fill="currentColor"
+                  className="w-3 h-3 text-emerald-300 shrink-0"
+                  aria-hidden="true"
+                >
+                  <polygon points="8,1 14,5.5 11.5,15 4.5,15 2,5.5" />
+                </svg>
+                <span className="text-[13px] font-black font-mono-num tabular-nums text-teal-100 leading-none">
+                  {surv.emeralds}
+                </span>
               </div>
             </div>
           </div>
         )}
 
-        {/* Active Cursed Contract Tooltip Popover (appears on tap of top-bar icon pill) */}
+        {/* Active Cursed Contract Tooltip Popover (appears on tap of Row 1 contract icon pill) */}
         {contractTooltipOpen && activeContract && activeContractRarity && (
           <div
             data-testid="top-contract-tooltip"
@@ -663,116 +1025,20 @@ export function GameHud({
           </div>
         )}
 
-        {/* EPHEMERAL NOTIFICATION STACK + OPTIONAL DEBUG MINIMAP (zero height when quiet) */}
-        {(hud.nightEventTelegraph ||
-          hud.nightEvent ||
-          hud.activeSirens.length > 0 ||
-          hud.survivorStunT > 0 ||
-          hud.blackoutT > 0 ||
-          hud.supplyDrop?.active ||
-          surv?.extractionPanic ||
-          showBanner ||
-          eventFeed ||
-          showDebugMap) && (
-          <div className="flex items-start justify-between gap-2 pt-0.5">
+        {/* SINGLE COMPACT PRIORITIZED NOTIFICATION SLOT (MAX 1 ALERT PILL AT A TIME, NEVER STACKED) */}
+        {(visibleAlert || showDebugMap) && (
+          <div className="flex items-start justify-between gap-2 pt-0.5 min-w-0">
             <div
-              data-testid="notification-stack"
-              className="flex-1 min-w-0 flex flex-col items-start gap-1"
+              data-testid="single-alert-slot"
+              className="flex-1 min-w-0 flex items-center"
             >
-              {hud.nightEventTelegraph && (
+              {visibleAlert && (
                 <div
-                  data-testid="telegraph-warning-banner"
-                  className="animate-pulse rounded-lg px-2 py-1 text-[10px] font-black tracking-wide shadow-[0_4px_14px_rgba(244,63,94,0.5)] border border-amber-300 bg-[#3d0816]/96 text-amber-100 max-w-full leading-snug"
+                  key={visibleAlert.key}
+                  data-testid={visibleAlert.testId}
+                  className={`inline-flex items-center max-w-full rounded-full border px-2.5 py-1 text-[10px] font-black tracking-wide leading-none transition-opacity duration-200 ${visibleAlert.className}`}
                 >
-                  {NIGHT_EVENT_TELEGRAPH_LABEL[hud.nightEventTelegraph.id]} ·{' '}
-                  {hud.nightEventTelegraph.timer.toFixed(1)}s
-                </div>
-              )}
-
-              {!hud.nightEventTelegraph && hud.nightEvent && (
-                <div
-                  data-testid="night-event-active-banner"
-                  className={`rounded-lg px-2 py-0.5 text-[9.5px] font-black tracking-wide border max-w-full leading-snug ${NIGHT_EVENT_ACTIVE_LABEL[hud.nightEvent.id].style}`}
-                >
-                  {NIGHT_EVENT_ACTIVE_LABEL[hud.nightEvent.id].title}{' '}
-                  {Math.max(1, Math.ceil(hud.nightEvent.timer))}s
-                </div>
-              )}
-
-              {hud.activeSirens.length > 0 && (
-                <div
-                  data-testid="mimic-siren-banner"
-                  className="animate-pulse rounded-lg px-2 py-1 text-[10px] font-black tracking-wide shadow-[0_4px_14px_rgba(225,29,72,0.6)] border border-rose-400 bg-[#4c0519]/96 text-rose-100 max-w-full leading-snug"
-                >
-                  {hud.survivorSirenT > 0
-                    ? `MIMIC SIREN · EXPOSED ${Math.ceil(hud.survivorSirenT)}s`
-                    : `MIMIC SIREN · ${Math.ceil(hud.activeSirens[0].timer)}s`}
-                </div>
-              )}
-
-              {hud.survivorStunT > 0 && (
-                <div
-                  data-testid="survivor-stun-banner"
-                  className="rounded-lg px-2 py-0.5 text-[9.5px] font-black tracking-wide border border-amber-400 bg-[#2a1705]/95 text-amber-200 max-w-full leading-snug"
-                >
-                  STUNNED · {hud.survivorStunT.toFixed(1)}s
-                </div>
-              )}
-
-              {hud.blackoutT > 0 && (
-                <div
-                  data-testid="blackout-alert-banner"
-                  className="animate-pulse rounded-lg px-2 py-0.5 text-[9.5px] font-black tracking-wide border border-purple-400 bg-[#1a092c]/95 text-purple-100 max-w-full leading-snug"
-                >
-                  BLACKOUT SHROUD · {Math.ceil(hud.blackoutT)}s
-                </div>
-              )}
-
-              {hud.supplyDrop?.active && (
-                <div
-                  data-testid="supply-drop-alert-banner"
-                  className="rounded-lg px-2 py-0.5 text-[9.5px] font-black tracking-wide border border-amber-400 bg-[#2a1a06]/95 text-amber-200 max-w-full leading-snug"
-                >
-                  CURSED DROP · {Math.max(1, Math.ceil(hud.supplyDrop.timer))}s
-                </div>
-              )}
-
-              {surv?.extractionPanic && (
-                <div
-                  data-testid="extraction-panic-banner"
-                  className="animate-pulse rounded-lg px-2 py-1 text-[10px] font-black tracking-wide border border-amber-300 bg-[#52081a]/95 text-amber-100 max-w-full leading-snug"
-                >
-                  DUSK IN {surv.extractionSeconds}s — FOREST GROWS DEADLY
-                </div>
-              )}
-
-              {showBanner && banner && (
-                <div
-                  data-testid="banner-toast"
-                  className={`rounded-lg px-2 py-1 text-[10px] font-extrabold tracking-wide shadow-[0_4px_12px_rgba(0,0,0,0.6)] border max-w-full leading-snug ${
-                    banner.tone === 'day'
-                      ? 'bg-[#2a1f06]/95 border-amber-400 text-amber-100'
-                      : banner.tone === 'night'
-                        ? 'bg-[#2b0913]/95 border-rose-500 text-rose-100'
-                        : 'bg-[#0c1424]/95 border-sky-400/70 text-sky-100'
-                  }`}
-                >
-                  {banner.text}
-                </div>
-              )}
-
-              {eventFeed && (
-                <div
-                  data-testid="live-event-feed"
-                  className={`flex items-center gap-1.5 rounded-md px-2 py-0.5 text-[9.5px] font-bold tracking-wide shadow-[0_3px_10px_rgba(0,0,0,0.55)] border max-w-full ${
-                    eventFeed.tone === 'danger'
-                      ? 'bg-[#240710]/92 border-rose-500/65 text-rose-200'
-                      : eventFeed.tone === 'warn'
-                        ? 'bg-[#241606]/92 border-amber-400/60 text-amber-100'
-                        : 'bg-[#0c1424]/92 border-sky-400/50 text-sky-100'
-                  }`}
-                >
-                  <span className="truncate">{eventFeed.text}</span>
+                  <span className="truncate">{visibleAlert.text}</span>
                 </div>
               )}
             </div>
@@ -786,34 +1052,14 @@ export function GameHud({
         )}
       </div>
 
-      {/* BOTTOM DOCK: STRICT BED-VS-COMBAT MODE SWITCHING (takht rule) */}
-      <div className="pointer-events-none flex flex-col gap-1.5">
-        {effectiveDrawer && (
-          <BottomContextDrawer
-            drawer={effectiveDrawer}
-            drawerKey={drawerKey}
-            canBuildBlackMarketLv1={Boolean(surv && surv.cash >= bmUnlockCost)}
-            survDoorMaxed={Boolean(surv && surv.doorCost === null)}
-            survBedMaxed={Boolean(surv && surv.bedCost === null)}
-            bmLevel={blackMarketState.level}
-            bmEmeraldsExchanged={blackMarketState.emeraldsExchanged}
-            bmPayCurrency={bmPayCurrency}
-            onChangeBmPayCurrency={setBmPayCurrency}
-            onBlackMarketUpgrade={onBlackMarketUpgrade}
-            onBlackMarketExchangeEmerald={onBlackMarketExchangeEmerald}
-            onBlackMarketBuyItem={onBlackMarketBuyItem}
-            onDispatch={onDispatch}
-            onCloseDrawer={handleCloseEffectiveDrawer}
-            onPreviewBuildKind={onPreviewBuildKind}
-          />
-        )}
-
-        {/* BED MODE (takht): Room Upgrades + Zero-Penalty WAKE UP button; combat buttons hidden */}
-        {isInBed && surv && (
-          <div data-testid="bed-mode-dock" className="pointer-events-none flex flex-col gap-1.5">
-            {hud.mode === 'PLAYING' && (
-              <div className="pointer-events-none flex items-center justify-between gap-2 w-full">
-                {/* Quick Black Market shortcut while resting in bed (Lv.5+) */}
+      {/* BOTTOM DOCK: ROOM MODE B (ALWAYS-AVAILABLE ROOM DRAWER INSIDE OWN ROOM + 1-TAP COMBAT TOGGLE) */}
+      <div className="pointer-events-none flex flex-col gap-1.5 min-w-0">
+        {/* FLOATING TOP ACTION BAR RIGHT ABOVE BOTTOM DOCK */}
+        {hud.mode === 'PLAYING' && surv && surv.alive && isInsideOwnRoom && (
+          <div className="pointer-events-none flex items-center justify-between gap-2 w-full min-w-0">
+            {isInBed ? (
+              <>
+                {/* Quick Black Market shortcut while sleeping in bed (Lv.5+) */}
                 {bmAccountUnlocked ? (
                   <button
                     type="button"
@@ -825,7 +1071,7 @@ export function GameHud({
                       handleToggleBmShop();
                       e.currentTarget.blur();
                     }}
-                    className={`pointer-events-auto touch-none select-none min-h-[44px] px-3 py-1.5 rounded-xl border text-[10px] font-black font-mono-num tracking-wide flex items-center gap-1.5 cursor-pointer active:scale-95 transition-transform shadow-[0_6px_16px_rgba(0,0,0,0.65)] ${
+                    className={`pointer-events-auto touch-none select-none min-h-[clamp(38px,calc(42px_*_var(--hud-btn-scale,1)),50px)] px-3 py-1.5 rounded-xl border text-[10px] font-black font-mono-num tracking-wide flex items-center gap-1.5 cursor-pointer active:scale-95 transition-transform shadow-[0_6px_16px_rgba(0,0,0,0.65)] whitespace-nowrap ${
                       bmShopOpen
                         ? 'bg-emerald-950/95 border-emerald-300 text-emerald-100'
                         : bmUnlocked
@@ -839,7 +1085,7 @@ export function GameHud({
                   <span />
                 )}
 
-                {/* Obvious Zero-Penalty WAKE UP Button */}
+                {/* Clear Zero-Penalty WAKE UP Button while sleeping */}
                 <button
                   type="button"
                   tabIndex={-1}
@@ -861,7 +1107,7 @@ export function GameHud({
                     e.currentTarget.blur();
                   }}
                   onContextMenu={(e) => e.preventDefault()}
-                  className="pointer-events-auto touch-none select-none min-h-[48px] px-4 py-2 rounded-2xl border-2 border-amber-200 bg-amber-400 hover:bg-amber-300 text-slate-950 shadow-[0_8px_22px_rgba(245,158,11,0.48)] flex items-center gap-2 cursor-pointer active:scale-95 transition-transform shrink-0"
+                  className="pointer-events-auto touch-none select-none min-h-[clamp(42px,calc(46px_*_var(--hud-btn-scale,1)),54px)] px-4 py-2 rounded-2xl border-2 border-amber-200 bg-amber-400 hover:bg-amber-300 text-slate-950 shadow-[0_8px_22px_rgba(245,158,11,0.48)] flex items-center gap-2 cursor-pointer active:scale-95 transition-transform shrink-0"
                 >
                   <svg
                     viewBox="0 0 24 24"
@@ -880,151 +1126,94 @@ export function GameHud({
                     WAKE UP
                   </span>
                 </button>
-              </div>
-            )}
+              </>
+            ) : (
+              <>
+                {/* Urgent Brace Door Parry button when awake inside own room in Combat Mode */}
+                {showCombatControls && surv.doorBraceWindow && !isOwnRoomDoorBroken ? (
+                  <button
+                    type="button"
+                    tabIndex={-1}
+                    data-testid="repair-door-btn"
+                    onPointerDown={(e) => e.stopPropagation()}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onDispatch({ type: 'emergencyRepair' });
+                      e.currentTarget.blur();
+                    }}
+                    className="pointer-events-auto touch-none select-none px-3 py-1.5 min-h-[clamp(36px,calc(38px_*_var(--hud-btn-scale,1)),46px)] rounded-full border-2 border-amber-300 bg-sky-950/95 text-amber-100 text-[10px] font-black tracking-wider uppercase animate-pulse shadow-[0_0_18px_rgba(56,189,248,0.7)] cursor-pointer active:scale-95 whitespace-nowrap"
+                  >
+                    BRACE · PARRY!
+                  </button>
+                ) : (
+                  <span />
+                )}
 
-            {/* Room Quick-Upgrade Bar (ONLY visible while In Bed so DOOR/BED never blocks roaming) */}
-            <div
-              data-testid="survivor-bar"
-              className={`pointer-events-none grid ${
-                showEmergencyRepair ? 'grid-cols-4 gap-1.5' : 'grid-cols-3 gap-1.5'
-              }`}
-            >
-              <button
-                type="button"
-                tabIndex={-1}
-                disabled={!canUpgradeDoor}
-                onClick={(e) => {
-                  onDispatch({ type: 'buyOrUpgrade', target: 'door' });
-                  e.currentTarget.blur();
-                }}
-                className={`pointer-events-auto flex flex-col items-center justify-center gap-0.5 py-1.5 px-1 min-h-[48px] rounded-xl border bg-[#090d16]/94 text-white transition-transform ${
-                  canUpgradeDoor
-                    ? 'border-white/15 cursor-pointer active:scale-95 hover:border-sky-400/50'
-                    : 'border-white/10 opacity-45 cursor-not-allowed'
-                }`}
-              >
-                <DoorIcon className="w-4 h-4 text-sky-300" />
-                <span className="text-[9px] font-extrabold tracking-wide whitespace-nowrap">
-                  DOOR L{surv.doorLv}
-                </span>
-                <span className="text-[9px] font-bold font-mono-num text-emerald-400">
-                  {surv.doorBroken ? 'BROKEN' : surv.doorCost !== null ? `$${surv.doorCost}` : 'MAX'}
-                </span>
-              </button>
-
-              {showEmergencyRepair && (
+                {/* 1-Tap Floating Combat / Room Toggle Pill (Awake Inside Own Room) */}
                 <button
                   type="button"
                   tabIndex={-1}
-                  data-testid="repair-door-btn"
-                  disabled={!canEmergencyRepair}
+                  data-testid="room-combat-toggle-btn"
+                  aria-label={
+                    isRoomModeActive
+                      ? 'Switch to Combat Controls'
+                      : 'Switch to Room Build & Repair Drawer'
+                  }
+                  aria-pressed={!isRoomModeActive}
+                  onPointerDown={(e) => {
+                    e.stopPropagation();
+                    toggleModeHandledPointerRef.current = true;
+                    handleToggleRoomCombatMode();
+                  }}
+                  onPointerUp={(e) => e.stopPropagation()}
+                  onPointerCancel={(e) => e.stopPropagation()}
                   onClick={(e) => {
-                    onDispatch({ type: 'emergencyRepair' });
+                    e.stopPropagation();
+                    if (!toggleModeHandledPointerRef.current) {
+                      handleToggleRoomCombatMode();
+                    }
+                    toggleModeHandledPointerRef.current = false;
                     e.currentTarget.blur();
                   }}
-                  className={`pointer-events-auto flex flex-col items-center justify-center gap-0.5 py-1.5 px-1 min-h-[48px] rounded-xl border transition-transform ${
-                    surv.doorBraceWindow
-                      ? 'bg-sky-950/95 border-amber-300 ring-2 ring-sky-400/90 text-amber-100 shadow-[0_0_18px_rgba(56,189,248,0.75)] animate-pulse cursor-pointer active:scale-95'
-                      : surv.repairActive
-                        ? 'bg-emerald-950/95 border-emerald-400 text-emerald-200'
-                        : canEmergencyRepair
-                          ? 'bg-[#08261a]/95 border-emerald-400 text-emerald-100 cursor-pointer active:scale-95'
-                          : 'bg-[#090d16]/92 border-white/12 text-slate-400 opacity-65 cursor-not-allowed'
+                  onContextMenu={(e) => e.preventDefault()}
+                  className={`pointer-events-auto touch-none select-none inline-flex items-center gap-1.5 min-h-[clamp(36px,calc(38px_*_var(--hud-btn-scale,1)),46px)] px-3.5 py-1.5 rounded-full border-2 text-[10.5px] font-black tracking-[0.06em] uppercase whitespace-nowrap shrink-0 cursor-pointer active:scale-95 transition-transform shadow-[0_6px_18px_rgba(0,0,0,0.72)] ${
+                    isRoomModeActive
+                      ? 'bg-[#2a0a14]/96 border-rose-400/85 hover:border-rose-300 text-rose-100'
+                      : 'bg-[#091c2b]/96 border-sky-400/85 hover:border-sky-300 text-sky-100'
                   }`}
                 >
-                  <WrenchIcon
-                    className={`w-4 h-4 ${
-                      surv.doorBraceWindow ? 'text-amber-300' : 'text-emerald-400'
-                    }`}
-                  />
-                  <span className="text-[9px] font-extrabold tracking-wide whitespace-nowrap">
-                    {surv.doorBraceWindow ? 'BRACE!' : 'REPAIR'}
-                  </span>
-                  <span
-                    className={`text-[9px] font-bold font-mono-num whitespace-nowrap ${
-                      surv.doorBraceWindow ? 'text-sky-300' : 'text-emerald-300'
-                    }`}
-                  >
-                    {surv.doorBraceWindow
-                      ? 'PARRY'
-                      : surv.repairActive
-                        ? '+30%'
-                        : surv.repairCd > 0
-                          ? `${surv.repairCd}s`
-                          : 'FREE'}
-                  </span>
+                  <span>{isRoomModeActive ? '⚔️ COMBAT' : '🛠️ ROOM'}</span>
                 </button>
-              )}
-
-              <button
-                type="button"
-                tabIndex={-1}
-                disabled={!canUpgradeBed}
-                onClick={(e) => {
-                  onDispatch({ type: 'buyOrUpgrade', target: 'bed' });
-                  e.currentTarget.blur();
-                }}
-                className={`pointer-events-auto flex flex-col items-center justify-center gap-0.5 py-1.5 px-1 min-h-[48px] rounded-xl border bg-[#090d16]/94 text-white transition-transform ${
-                  canUpgradeBed
-                    ? 'border-white/15 cursor-pointer active:scale-95 hover:border-sky-400/50'
-                    : 'border-white/10 opacity-45 cursor-not-allowed'
-                }`}
-              >
-                <BedIcon className="w-4 h-4 text-amber-300" />
-                <span className="text-[9px] font-extrabold tracking-wide whitespace-nowrap">
-                  BED L{surv.bedLv}
-                </span>
-                <span className="text-[9px] font-bold font-mono-num text-emerald-400">
-                  {surv.bedCost !== null ? `$${surv.bedCost}` : 'MAX'}
-                </span>
-              </button>
-
-              <button
-                type="button"
-                tabIndex={-1}
-                disabled={!canUpgradeGun}
-                onClick={(e) => {
-                  onDispatch({ type: 'buyOrUpgrade', target: 'gun' });
-                  e.currentTarget.blur();
-                }}
-                className={`pointer-events-auto flex flex-col items-center justify-center gap-0.5 py-1.5 px-1 min-h-[48px] rounded-xl border bg-[#090d16]/94 text-white transition-transform ${
-                  canUpgradeGun
-                    ? 'border-white/15 cursor-pointer active:scale-95 hover:border-amber-400/60'
-                    : 'border-white/10 opacity-45 cursor-not-allowed'
-                }`}
-              >
-                <CrosshairIcon className="w-4 h-4 text-amber-400" />
-                <span className="text-[9px] font-extrabold tracking-wide whitespace-nowrap">
-                  {surv.gunLv > 0 ? `WPN L${surv.gunLv}` : 'WEAPON'}
-                </span>
-                <span className="text-[9px] font-bold font-mono-num text-emerald-400">
-                  {surv.gunCost !== null ? `$${surv.gunCost}` : 'MAX'}
-                </span>
-              </button>
-            </div>
+              </>
+            )}
           </div>
         )}
 
-        {/* COMBAT / ROAMING MODE (Outside Bed): Hide room build bar completely; display clean CombatControlsCluster */}
-        {!isInBed && surv && surv.alive && (
-          <div data-testid="combat-mode-dock" className="pointer-events-none flex flex-col gap-1.5">
-            {/* Only show urgent Brace Parry prompt if actively inside own room during a brace window */}
-            {surv.doorBraceWindow && surv.inOwnRoom && !surv.doorBroken && (
-              <button
-                type="button"
-                tabIndex={-1}
-                data-testid="repair-door-btn"
-                onClick={(e) => {
-                  onDispatch({ type: 'emergencyRepair' });
-                  e.currentTarget.blur();
-                }}
-                className="pointer-events-auto self-center px-4 py-1.5 min-h-[40px] rounded-xl border-2 border-amber-300 bg-sky-950/95 text-amber-100 text-[10.5px] font-black tracking-wider uppercase animate-pulse shadow-[0_0_20px_rgba(56,189,248,0.7)] cursor-pointer active:scale-95"
-              >
-                BRACE DOOR · PARRY!
-              </button>
-            )}
+        {/* CONTEXTUAL DRAWER / ALWAYS-AVAILABLE ROOM MODE DRAWER */}
+        {shouldRenderBottomDrawer && (
+          <BottomContextDrawer
+            drawer={effectiveDrawer}
+            drawerKey={drawerKey}
+            roomQuickPanel={roomQuickPanel}
+            canBuildBlackMarketLv1={Boolean(surv && surv.cash >= bmUnlockCost)}
+            survDoorMaxed={Boolean(surv && surv.doorCost === null)}
+            survBedMaxed={Boolean(surv && surv.bedCost === null)}
+            bmLevel={blackMarketState.level}
+            bmEmeraldsExchanged={blackMarketState.emeraldsExchanged}
+            bmPayCurrency={bmPayCurrency}
+            onChangeBmPayCurrency={setBmPayCurrency}
+            onBlackMarketUpgrade={onBlackMarketUpgrade}
+            onBlackMarketExchangeEmerald={onBlackMarketExchangeEmerald}
+            onBlackMarketBuyItem={onBlackMarketBuyItem}
+            onDispatch={onDispatch}
+            onCloseDrawer={handleCloseEffectiveDrawer}
+            onPreviewBuildKind={onPreviewBuildKind}
+          />
+        )}
 
+        {/* COMBAT CONTROLS (Outside Own Room, OR Inside Own Room when toggled to Combat / Door Broken) */}
+        {showCombatControls && surv && (
+          <div data-testid="combat-mode-dock" className="pointer-events-none flex flex-col gap-1.5">
             <CombatControlsCluster
               isAutoFire={isAutoFire}
               hasManualWeapon={hasManualWeapon}

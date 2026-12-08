@@ -36,11 +36,11 @@ export const Config = {
   HUD_SYNC_INTERVAL: 0.15,
 
   MATCHMAKING_TIME: 3.5,
-  PREP_TIME: 15,
+  PREP_TIME: 23,
   NIGHT_TIME: 55,
   DAY_TIME: 30,
-  TOTAL_TIME: 240, // 4:00 (15s Prep + 3x55s Nights + 2x30s Days)
-  PREP_DURATION: 15,
+  TOTAL_TIME: 248, // 4:08 (23s Prep + 3x55s Nights + 2x30s Days)
+  PREP_DURATION: 23,
   NIGHT_DURATION: 55,
   DAY_DURATION: 30,
   TOTAL_NIGHTS: 3,

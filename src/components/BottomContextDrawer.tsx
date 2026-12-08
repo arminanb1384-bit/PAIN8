@@ -16,16 +16,52 @@ import type {
   GameCommand,
 } from '../game/types';
 import {
+  BedIcon,
   BoltIcon,
+  CrosshairIcon,
+  DoorIcon,
   DroneIcon,
   FrostIcon,
   PrinterIcon,
   TurretIcon,
+  WrenchIcon,
 } from './Icons';
 
+export interface RoomQuickPanelData {
+  isInBed: boolean;
+  doorLv: number;
+  doorCost: number | null;
+  doorUpgradeEmeraldCost: number;
+  doorHp: number;
+  doorMaxHp: number;
+  doorBroken: boolean;
+  canUpgradeDoor: boolean;
+  showEmergencyRepair: boolean;
+  canEmergencyRepair: boolean;
+  doorBraceWindow: boolean;
+  repairActive: boolean;
+  repairCd: number;
+  bedLv: number;
+  bedCost: number | null;
+  canUpgradeBed: boolean;
+  gunLv: number;
+  gunCost: number | null;
+  canUpgradeGun: boolean;
+  emptySlotIdx: number | null;
+  builtSlotCount: number;
+  unlockedSlotCount: number;
+  bmAccountUnlocked: boolean;
+  bmUnlocked: boolean;
+  bmUnlockCost: number;
+  bmShopOpen: boolean;
+  onOpenQuickBuild: () => void;
+  onToggleBmShop: () => void;
+}
+
 export interface BottomContextDrawerProps {
-  drawer: DrawerViewModel;
+  drawer: DrawerViewModel | null;
   drawerKey: string;
+  roomQuickPanel?: RoomQuickPanelData | null;
   canBuildBlackMarketLv1: boolean;
   survDoorMaxed: boolean;
   survBedMaxed: boolean;
@@ -42,17 +78,19 @@ export interface BottomContextDrawerProps {
 }
 
 function renderStructureIcon(icon?: DrawerActionItem['icon']) {
+  const iconCls =
+    'w-[clamp(14px,calc(16px_*_var(--hud-btn-scale,1)),20px)] h-[clamp(14px,calc(16px_*_var(--hud-btn-scale,1)),20px)] shrink-0';
   switch (icon) {
     case 'printer':
-      return <PrinterIcon className="w-4 h-4 text-emerald-400 shrink-0" />;
+      return <PrinterIcon className={`${iconCls} text-emerald-400`} />;
     case 'turret':
-      return <TurretIcon className="w-4 h-4 text-sky-400 shrink-0" />;
+      return <TurretIcon className={`${iconCls} text-sky-400`} />;
     case 'frost':
-      return <FrostIcon className="w-4 h-4 text-cyan-300 shrink-0" />;
+      return <FrostIcon className={`${iconCls} text-cyan-300`} />;
     case 'drone':
-      return <DroneIcon className="w-4 h-4 text-teal-300 shrink-0" />;
+      return <DroneIcon className={`${iconCls} text-teal-300`} />;
     case 'overclock':
-      return <BoltIcon className="w-4 h-4 text-amber-300 shrink-0" />;
+      return <BoltIcon className={`${iconCls} text-amber-300`} />;
     default:
       return null;
   }
@@ -175,6 +213,44 @@ function areBlackMarketDataEqual(
   return true;
 }
 
+function areRoomQuickPanelsEqual(
+  a: RoomQuickPanelData | null | undefined,
+  b: RoomQuickPanelData | null | undefined,
+): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  return (
+    a.isInBed === b.isInBed &&
+    a.doorLv === b.doorLv &&
+    a.doorCost === b.doorCost &&
+    a.doorUpgradeEmeraldCost === b.doorUpgradeEmeraldCost &&
+    a.doorHp === b.doorHp &&
+    a.doorMaxHp === b.doorMaxHp &&
+    a.doorBroken === b.doorBroken &&
+    a.canUpgradeDoor === b.canUpgradeDoor &&
+    a.showEmergencyRepair === b.showEmergencyRepair &&
+    a.canEmergencyRepair === b.canEmergencyRepair &&
+    a.doorBraceWindow === b.doorBraceWindow &&
+    a.repairActive === b.repairActive &&
+    a.repairCd === b.repairCd &&
+    a.bedLv === b.bedLv &&
+    a.bedCost === b.bedCost &&
+    a.canUpgradeBed === b.canUpgradeBed &&
+    a.gunLv === b.gunLv &&
+    a.gunCost === b.gunCost &&
+    a.canUpgradeGun === b.canUpgradeGun &&
+    a.emptySlotIdx === b.emptySlotIdx &&
+    a.builtSlotCount === b.builtSlotCount &&
+    a.unlockedSlotCount === b.unlockedSlotCount &&
+    a.bmAccountUnlocked === b.bmAccountUnlocked &&
+    a.bmUnlocked === b.bmUnlocked &&
+    a.bmUnlockCost === b.bmUnlockCost &&
+    a.bmShopOpen === b.bmShopOpen &&
+    a.onOpenQuickBuild === b.onOpenQuickBuild &&
+    a.onToggleBmShop === b.onToggleBmShop
+  );
+}
+
 function areBottomDrawerPropsEqual(
   prev: BottomContextDrawerProps,
   next: BottomContextDrawerProps,
@@ -198,9 +274,12 @@ function areBottomDrawerPropsEqual(
     return false;
   }
 
+  if (!areRoomQuickPanelsEqual(prev.roomQuickPanel, next.roomQuickPanel)) return false;
+
   const a = prev.drawer;
   const b = next.drawer;
   if (a === b) return true;
+  if (!a || !b) return false;
   if (a.title !== b.title || a.badge !== b.badge || a.layout !== b.layout) {
     return false;
   }
@@ -212,6 +291,7 @@ function areBottomDrawerPropsEqual(
 function BottomContextDrawerInner({
   drawer,
   drawerKey,
+  roomQuickPanel,
   canBuildBlackMarketLv1,
   onBlackMarketUpgrade,
   onDispatch,
@@ -239,15 +319,235 @@ function BottomContextDrawerInner({
     drawerOpenedAtRef.current > 0 &&
     performance.now() - drawerOpenedAtRef.current < Config.DRAWER_INPUT_GUARD_MS;
 
+  if (!drawer && !roomQuickPanel) return null;
+
+  // Compact default Room Mode B drawer shown whenever the player is inside their own room
+  // (awake or sleeping) and has not selected a specific canvas slot/door/bed target yet.
+  if (!drawer && roomQuickPanel) {
+    const rq = roomQuickPanel;
+    const doorCostText = rq.doorBroken
+      ? 'BROKEN'
+      : rq.doorCost !== null
+        ? rq.doorUpgradeEmeraldCost > 0
+          ? `$${rq.doorCost}+${rq.doorUpgradeEmeraldCost}E`
+          : `$${rq.doorCost}`
+        : 'MAX';
+
+    return (
+      <div
+        data-testid="action-drawer"
+        onPointerDown={(e) => e.stopPropagation()}
+        onPointerUp={(e) => e.stopPropagation()}
+        onClick={(e) => e.stopPropagation()}
+        className="pointer-events-auto bg-[#0b1120]/96 border border-white/16 rounded-xl p-2 shadow-[0_-8px_24px_rgba(0,0,0,0.75)] flex flex-col gap-1.5 w-full min-w-0 overflow-hidden"
+      >
+        <div className="flex items-center justify-between gap-1.5 px-0.5 min-w-0">
+          <div className="flex items-center gap-1.5 min-w-0">
+            <span className="text-[10.5px] font-black tracking-wide uppercase text-slate-100 whitespace-nowrap shrink-0">
+              {rq.isInBed ? 'BEDROOM' : 'YOUR ROOM'}
+            </span>
+            <span
+              className={`px-1.5 py-0.5 rounded text-[8.5px] font-black font-mono-num tabular-nums whitespace-nowrap shrink-0 border ${
+                rq.doorBroken
+                  ? 'bg-rose-950/90 border-rose-500/60 text-rose-200'
+                  : rq.doorHp < rq.doorMaxHp
+                    ? 'bg-amber-950/85 border-amber-400/55 text-amber-200'
+                    : 'bg-slate-900/90 border-white/12 text-slate-300'
+              }`}
+            >
+              {rq.doorBroken ? 'BREACHED' : `DOOR ${rq.doorHp}/${rq.doorMaxHp}`}
+            </span>
+            {rq.unlockedSlotCount > 0 && (
+              <span className="text-[8.5px] font-bold font-mono-num tabular-nums text-slate-400 whitespace-nowrap truncate">
+                {rq.builtSlotCount}/{rq.unlockedSlotCount} SLOTS
+              </span>
+            )}
+          </div>
+
+        <div className="flex items-center gap-[clamp(4px,calc(6px_*_var(--hud-btn-scale,1)),8px)] shrink-0">
+            {rq.emptySlotIdx !== null && (
+              <button
+                type="button"
+                tabIndex={-1}
+                data-testid="room-quick-build-btn"
+                onPointerDown={(e) => e.stopPropagation()}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  e.preventDefault();
+                  rq.onOpenQuickBuild();
+                  e.currentTarget.blur();
+                }}
+                className="min-h-[clamp(24px,calc(26px_*_var(--hud-btn-scale,1)),34px)] px-[clamp(6px,calc(8px_*_var(--hud-btn-scale,1)),11px)] py-0.5 rounded-md border border-sky-400/65 bg-sky-950/85 hover:bg-sky-900/85 text-[clamp(8.5px,calc(9px_*_var(--hud-btn-scale,1)),11px)] font-black tracking-wide text-sky-100 whitespace-nowrap cursor-pointer active:scale-95 transition-transform"
+              >
+                + BUILD
+              </button>
+            )}
+            {!rq.isInBed && rq.bmAccountUnlocked && (
+              <button
+                type="button"
+                tabIndex={-1}
+                data-testid="room-bm-shortcut-btn"
+                onPointerDown={(e) => e.stopPropagation()}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  e.preventDefault();
+                  rq.onToggleBmShop();
+                  e.currentTarget.blur();
+                }}
+                className={`min-h-[clamp(24px,calc(26px_*_var(--hud-btn-scale,1)),34px)] px-[clamp(6px,calc(8px_*_var(--hud-btn-scale,1)),11px)] py-0.5 rounded-md border text-[clamp(8.5px,calc(9px_*_var(--hud-btn-scale,1)),11px)] font-black font-mono-num tracking-wide whitespace-nowrap cursor-pointer active:scale-95 transition-transform ${
+                  rq.bmUnlocked
+                    ? 'bg-emerald-950/85 border-emerald-400/65 text-emerald-200'
+                    : 'bg-amber-950/80 border-amber-400/55 text-amber-200'
+                }`}
+              >
+                {rq.bmUnlocked ? 'BM' : `BM $${rq.bmUnlockCost}`}
+              </button>
+            )}
+          </div>
+        </div>
+
+        <div
+          data-testid="survivor-bar"
+          className={`grid gap-[clamp(4px,calc(6px_*_var(--hud-btn-scale,1)),8px)] w-full max-w-full min-w-0 ${
+            rq.showEmergencyRepair ? 'grid-cols-4' : 'grid-cols-3'
+          }`}
+        >
+          <button
+            type="button"
+            tabIndex={-1}
+            disabled={!rq.canUpgradeDoor}
+            onPointerDown={(e) => e.stopPropagation()}
+            onClick={(e) => {
+              e.stopPropagation();
+              onDispatch({ type: 'buyOrUpgrade', target: 'door' });
+              e.currentTarget.blur();
+            }}
+            className={`min-w-0 overflow-hidden flex flex-col items-center justify-center gap-0.5 py-[clamp(4px,calc(6px_*_var(--hud-btn-scale,1)),8px)] px-[clamp(3px,calc(4px_*_var(--hud-btn-scale,1)),6px)] min-h-[clamp(40px,calc(48px_*_var(--hud-btn-scale,1)),62px)] rounded-xl border bg-[#0d1526]/95 text-white transition-transform ${
+              rq.canUpgradeDoor
+                ? 'border-white/18 cursor-pointer active:scale-95 hover:border-sky-400/60'
+                : 'border-white/10 opacity-45 cursor-not-allowed'
+            }`}
+          >
+            <DoorIcon className="w-[clamp(14px,calc(16px_*_var(--hud-btn-scale,1)),20px)] h-[clamp(14px,calc(16px_*_var(--hud-btn-scale,1)),20px)] text-sky-300 shrink-0" />
+            <span className="text-[clamp(8px,calc(9px_*_var(--hud-btn-scale,1)),11px)] font-extrabold tracking-wide whitespace-nowrap truncate max-w-full">
+              DOOR L{rq.doorLv}
+            </span>
+            <span className="text-[clamp(8px,calc(9px_*_var(--hud-btn-scale,1)),11px)] font-bold font-mono-num tabular-nums text-emerald-400 whitespace-nowrap truncate max-w-full">
+              {doorCostText}
+            </span>
+          </button>
+
+          {rq.showEmergencyRepair && (
+            <button
+              type="button"
+              tabIndex={-1}
+              data-testid="repair-door-btn"
+              disabled={!rq.canEmergencyRepair}
+              onPointerDown={(e) => e.stopPropagation()}
+              onClick={(e) => {
+                e.stopPropagation();
+                onDispatch({ type: 'emergencyRepair' });
+                e.currentTarget.blur();
+              }}
+              className={`min-w-0 overflow-hidden flex flex-col items-center justify-center gap-0.5 py-[clamp(4px,calc(6px_*_var(--hud-btn-scale,1)),8px)] px-[clamp(3px,calc(4px_*_var(--hud-btn-scale,1)),6px)] min-h-[clamp(40px,calc(48px_*_var(--hud-btn-scale,1)),62px)] rounded-xl border transition-transform ${
+                rq.doorBraceWindow
+                  ? 'bg-sky-950/95 border-amber-300 ring-2 ring-sky-400/90 text-amber-100 shadow-[0_0_18px_rgba(56,189,248,0.75)] animate-pulse cursor-pointer active:scale-95'
+                  : rq.repairActive
+                    ? 'bg-emerald-950/95 border-emerald-400 text-emerald-200'
+                    : rq.canEmergencyRepair
+                      ? 'bg-[#08261a]/95 border-emerald-400 text-emerald-100 cursor-pointer active:scale-95'
+                      : 'bg-[#0d1526]/92 border-white/12 text-slate-400 opacity-65 cursor-not-allowed'
+              }`}
+            >
+              <WrenchIcon
+                className={`w-[clamp(14px,calc(16px_*_var(--hud-btn-scale,1)),20px)] h-[clamp(14px,calc(16px_*_var(--hud-btn-scale,1)),20px)] shrink-0 ${
+                  rq.doorBraceWindow ? 'text-amber-300' : 'text-emerald-400'
+                }`}
+              />
+              <span className="text-[clamp(8px,calc(9px_*_var(--hud-btn-scale,1)),11px)] font-extrabold tracking-wide whitespace-nowrap truncate max-w-full">
+                {rq.doorBraceWindow ? 'BRACE!' : 'REPAIR'}
+              </span>
+              <span
+                className={`text-[clamp(8px,calc(9px_*_var(--hud-btn-scale,1)),11px)] font-bold font-mono-num tabular-nums whitespace-nowrap truncate max-w-full ${
+                  rq.doorBraceWindow ? 'text-sky-300' : 'text-emerald-300'
+                }`}
+              >
+                {rq.doorBraceWindow
+                  ? 'PARRY'
+                  : rq.repairActive
+                    ? '+30%'
+                    : rq.repairCd > 0
+                      ? `${rq.repairCd}s`
+                      : 'FREE'}
+              </span>
+            </button>
+          )}
+
+          <button
+            type="button"
+            tabIndex={-1}
+            disabled={!rq.canUpgradeBed}
+            onPointerDown={(e) => e.stopPropagation()}
+            onClick={(e) => {
+              e.stopPropagation();
+              onDispatch({ type: 'buyOrUpgrade', target: 'bed' });
+              e.currentTarget.blur();
+            }}
+            className={`min-w-0 overflow-hidden flex flex-col items-center justify-center gap-0.5 py-[clamp(4px,calc(6px_*_var(--hud-btn-scale,1)),8px)] px-[clamp(3px,calc(4px_*_var(--hud-btn-scale,1)),6px)] min-h-[clamp(40px,calc(48px_*_var(--hud-btn-scale,1)),62px)] rounded-xl border bg-[#0d1526]/95 text-white transition-transform ${
+              rq.canUpgradeBed
+                ? 'border-white/18 cursor-pointer active:scale-95 hover:border-sky-400/60'
+                : 'border-white/10 opacity-45 cursor-not-allowed'
+            }`}
+          >
+            <BedIcon className="w-[clamp(14px,calc(16px_*_var(--hud-btn-scale,1)),20px)] h-[clamp(14px,calc(16px_*_var(--hud-btn-scale,1)),20px)] text-amber-300 shrink-0" />
+            <span className="text-[clamp(8px,calc(9px_*_var(--hud-btn-scale,1)),11px)] font-extrabold tracking-wide whitespace-nowrap truncate max-w-full">
+              BED L{rq.bedLv}
+            </span>
+            <span className="text-[clamp(8px,calc(9px_*_var(--hud-btn-scale,1)),11px)] font-bold font-mono-num tabular-nums text-emerald-400 whitespace-nowrap truncate max-w-full">
+              {rq.bedCost !== null ? `$${rq.bedCost}` : 'MAX'}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            tabIndex={-1}
+            disabled={!rq.canUpgradeGun}
+            onPointerDown={(e) => e.stopPropagation()}
+            onClick={(e) => {
+              e.stopPropagation();
+              onDispatch({ type: 'buyOrUpgrade', target: 'gun' });
+              e.currentTarget.blur();
+            }}
+            className={`min-w-0 overflow-hidden flex flex-col items-center justify-center gap-0.5 py-[clamp(4px,calc(6px_*_var(--hud-btn-scale,1)),8px)] px-[clamp(3px,calc(4px_*_var(--hud-btn-scale,1)),6px)] min-h-[clamp(40px,calc(48px_*_var(--hud-btn-scale,1)),62px)] rounded-xl border bg-[#0d1526]/95 text-white transition-transform ${
+              rq.canUpgradeGun
+                ? 'border-white/18 cursor-pointer active:scale-95 hover:border-amber-400/60'
+                : 'border-white/10 opacity-45 cursor-not-allowed'
+            }`}
+          >
+            <CrosshairIcon className="w-[clamp(14px,calc(16px_*_var(--hud-btn-scale,1)),20px)] h-[clamp(14px,calc(16px_*_var(--hud-btn-scale,1)),20px)] text-amber-400 shrink-0" />
+            <span className="text-[clamp(8px,calc(9px_*_var(--hud-btn-scale,1)),11px)] font-extrabold tracking-wide whitespace-nowrap truncate max-w-full">
+              {rq.gunLv > 0 ? `WPN L${rq.gunLv}` : 'WEAPON'}
+            </span>
+            <span className="text-[clamp(8px,calc(9px_*_var(--hud-btn-scale,1)),11px)] font-bold font-mono-num tabular-nums text-emerald-400 whitespace-nowrap truncate max-w-full">
+              {rq.gunCost !== null ? `$${rq.gunCost}` : 'MAX'}
+            </span>
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  if (!drawer) return null;
+
   return (
     <div
       data-testid="action-drawer"
       onPointerDown={(e) => e.stopPropagation()}
       onPointerUp={(e) => e.stopPropagation()}
       onClick={(e) => e.stopPropagation()}
-      className="pointer-events-auto bg-[#0d1422]/97 border border-white/16 rounded-xl p-2 shadow-[0_-8px_24px_rgba(0,0,0,0.75)] flex flex-col gap-1.5"
+      className="pointer-events-auto bg-[#0d1422]/97 border border-white/16 rounded-xl p-2 shadow-[0_-8px_24px_rgba(0,0,0,0.75)] flex flex-col gap-1.5 w-full max-w-full min-w-0 overflow-hidden"
     >
-      <div className="flex items-center justify-between gap-2 px-0.5">
+      <div className="flex items-center justify-between gap-2 px-0.5 min-w-0">
         <div className="flex items-center gap-1.5 min-w-0">
           <span className="text-[11.5px] font-extrabold text-slate-100 truncate">
             {drawer.title}
@@ -273,15 +573,15 @@ function BottomContextDrawerInner({
             onCloseDrawer();
             e.currentTarget.blur();
           }}
-          className="w-6 h-6 rounded-md bg-white/10 hover:bg-white/18 text-slate-200 text-xs font-bold flex items-center justify-center cursor-pointer shrink-0"
+          className="w-[clamp(24px,calc(26px_*_var(--hud-btn-scale,1)),34px)] h-[clamp(24px,calc(26px_*_var(--hud-btn-scale,1)),34px)] rounded-md bg-white/10 hover:bg-white/18 text-slate-200 text-xs font-bold flex items-center justify-center cursor-pointer shrink-0"
         >
           ✕
         </button>
       </div>
 
       {drawer.layout === 'build5' ? (
-        <div data-testid="build-picker-5" className="flex flex-col gap-1.5">
-          <div className="grid grid-cols-3 gap-1.5">
+        <div data-testid="build-picker-5" className="flex flex-col gap-[clamp(4px,calc(6px_*_var(--hud-btn-scale,1)),8px)]">
+          <div className="grid grid-cols-3 gap-[clamp(4px,calc(6px_*_var(--hud-btn-scale,1)),8px)]">
             {drawer.items.slice(0, 3).map((item) => (
               <button
                 key={item.id}
@@ -303,7 +603,7 @@ function BottomContextDrawerInner({
                   if (item.command && item.enabled) onDispatch(item.command);
                   e.currentTarget.blur();
                 }}
-                className={`flex flex-col justify-between gap-1 text-left px-2 py-1.5 rounded-lg border transition-transform min-h-[60px] ${
+                className={`min-w-0 overflow-hidden flex flex-col justify-between gap-1 text-left px-[clamp(6px,calc(8px_*_var(--hud-btn-scale,1)),10px)] py-[clamp(4px,calc(6px_*_var(--hud-btn-scale,1)),8px)] rounded-lg border transition-transform min-h-[clamp(50px,calc(60px_*_var(--hud-btn-scale,1)),76px)] ${
                   item.enabled && item.command
                     ? 'bg-slate-800/95 border-white/14 text-white cursor-pointer active:scale-95 hover:border-sky-400/60'
                     : 'bg-slate-900/72 border-white/8 text-slate-400 opacity-50 cursor-not-allowed'
@@ -311,22 +611,22 @@ function BottomContextDrawerInner({
               >
                 <div className="flex items-center justify-between gap-1 w-full">
                   {renderStructureIcon(item.icon)}
-                  <span className="text-[10.5px] font-black font-mono-num text-emerald-400">
+                  <span className="text-[clamp(9px,calc(10.5px_*_var(--hud-btn-scale,1)),12.5px)] font-black font-mono-num text-emerald-400">
                     {item.costLabel}
                   </span>
                 </div>
-                <div className="flex flex-col leading-tight">
-                  <span className="text-[10.5px] font-extrabold text-slate-100 truncate">
+                <div className="flex flex-col leading-tight min-w-0">
+                  <span className="text-[clamp(9px,calc(10.5px_*_var(--hud-btn-scale,1)),12.5px)] font-extrabold text-slate-100 truncate">
                     {item.title}
                   </span>
-                  <span className="text-[8.8px] text-slate-400 truncate">
+                  <span className="text-[clamp(7.8px,calc(8.8px_*_var(--hud-btn-scale,1)),10.5px)] text-slate-400 truncate">
                     {item.subtitle}
                   </span>
                 </div>
               </button>
             ))}
           </div>
-          <div className="grid grid-cols-2 gap-1.5">
+          <div className="grid grid-cols-2 gap-[clamp(4px,calc(6px_*_var(--hud-btn-scale,1)),8px)]">
             {drawer.items.slice(3, 5).map((item) => {
               const isOverclock = item.previewKind === 'overclock';
               return (
@@ -350,7 +650,7 @@ function BottomContextDrawerInner({
                     if (item.command && item.enabled) onDispatch(item.command);
                     e.currentTarget.blur();
                   }}
-                  className={`flex items-center gap-2 text-left px-2.5 py-1.5 rounded-lg border transition-transform min-h-[50px] ${
+                  className={`min-w-0 overflow-hidden flex items-center gap-[clamp(6px,calc(8px_*_var(--hud-btn-scale,1)),10px)] text-left px-[clamp(8px,calc(10px_*_var(--hud-btn-scale,1)),12px)] py-[clamp(4px,calc(6px_*_var(--hud-btn-scale,1)),8px)] rounded-lg border transition-transform min-h-[clamp(42px,calc(50px_*_var(--hud-btn-scale,1)),64px)] ${
                     item.enabled && item.command
                       ? isOverclock
                         ? 'bg-amber-950/45 border-amber-400/45 text-amber-50 cursor-pointer active:scale-95 hover:border-amber-300'
@@ -358,19 +658,19 @@ function BottomContextDrawerInner({
                       : 'bg-slate-900/72 border-white/8 text-slate-400 opacity-50 cursor-not-allowed'
                   }`}
                 >
-                  <div className="w-7 h-7 rounded-md bg-white/6 border border-white/10 flex items-center justify-center shrink-0">
+                  <div className="w-[clamp(24px,calc(28px_*_var(--hud-btn-scale,1)),34px)] h-[clamp(24px,calc(28px_*_var(--hud-btn-scale,1)),34px)] rounded-md bg-white/6 border border-white/10 flex items-center justify-center shrink-0">
                     {renderStructureIcon(item.icon)}
                   </div>
                   <div className="flex flex-col min-w-0 flex-1 leading-tight">
                     <div className="flex items-center justify-between gap-1">
-                      <span className="text-[10.5px] font-extrabold truncate">
+                      <span className="text-[clamp(9px,calc(10.5px_*_var(--hud-btn-scale,1)),12.5px)] font-extrabold truncate">
                         {item.title}
                       </span>
-                      <span className="text-[10.5px] font-black font-mono-num text-emerald-400 shrink-0">
+                      <span className="text-[clamp(9px,calc(10.5px_*_var(--hud-btn-scale,1)),12.5px)] font-black font-mono-num text-emerald-400 shrink-0">
                         {item.costLabel}
                       </span>
                     </div>
-                    <span className="text-[8.8px] text-slate-400 truncate mt-0.5">
+                    <span className="text-[clamp(7.8px,calc(8.8px_*_var(--hud-btn-scale,1)),10.5px)] text-slate-400 truncate mt-0.5">
                       {item.subtitle}
                     </span>
                   </div>
@@ -933,7 +1233,7 @@ function BottomContextDrawerInner({
         })()
       ) : (
         <div
-          className={`grid gap-2 ${
+          className={`grid gap-[clamp(6px,calc(8px_*_var(--hud-btn-scale,1)),10px)] ${
             drawer.items.length === 1 ? 'grid-cols-1' : 'grid-cols-2'
           }`}
         >
@@ -968,7 +1268,7 @@ function BottomContextDrawerInner({
                   }
                   e.currentTarget.blur();
                 }}
-                className={`flex flex-col gap-0.5 text-left px-2.5 py-2 rounded-lg border transition-transform ${
+                className={`min-w-0 overflow-hidden flex flex-col gap-0.5 text-left px-[clamp(8px,calc(10px_*_var(--hud-btn-scale,1)),13px)] py-[clamp(6px,calc(8px_*_var(--hud-btn-scale,1)),10px)] min-h-[clamp(42px,calc(52px_*_var(--hud-btn-scale,1)),66px)] rounded-lg border transition-transform ${
                   isSell && drawer.items.length === 3 ? 'col-span-2' : ''
                 } ${
                   item.enabled && item.command
@@ -991,7 +1291,7 @@ function BottomContextDrawerInner({
                 }`}
               >
                 <div className="flex items-center justify-between gap-1 w-full">
-                  <span className="text-[11.5px] font-extrabold leading-tight truncate">
+                  <span className="text-[clamp(10px,calc(11.5px_*_var(--hud-btn-scale,1)),13.5px)] font-extrabold leading-tight truncate">
                     {item.title}
                   </span>
                   {isShock && (
@@ -1005,11 +1305,11 @@ function BottomContextDrawerInner({
                     </span>
                   )}
                 </div>
-                <span className="text-[9.5px] text-slate-400 leading-tight">
+                <span className="text-[clamp(8.5px,calc(9.5px_*_var(--hud-btn-scale,1)),11.5px)] text-slate-400 leading-tight truncate">
                   {item.subtitle}
                 </span>
                 <span
-                  className={`text-[10.5px] font-extrabold font-mono-num mt-0.5 ${
+                  className={`text-[clamp(9.5px,calc(10.5px_*_var(--hud-btn-scale,1)),12.5px)] font-extrabold font-mono-num mt-0.5 ${
                     isSell
                       ? 'text-amber-300'
                       : !item.enabled && item.allowInsufficientTap
